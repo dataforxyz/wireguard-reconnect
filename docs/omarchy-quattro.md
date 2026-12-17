@@ -35,6 +35,12 @@ The migrated workstation’s custom QML status widget is configured to:
 - leave left- and right-click unbound;
 - display the JSON `text`, `tooltip`, and `class` returned by the helper.
 
+The menu closes as soon as you choose an action. You can reopen it while
+a reconnect is running. The privileged helper still serializes changes, and
+notifications report the result. If the Tailscale status lookup times out,
+WireGuard controls remain available. During an isolated captive portal login,
+the controls stay locked until the session ends.
+
 Disabling automatic reconnect on this poll does not disable the monitor service.
 The existing monitor handles network recovery; merely redrawing the bar does not
 request a privileged reconnect. The widget module and its shell configuration
