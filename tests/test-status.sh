@@ -34,7 +34,11 @@ EOF
 cat >"$TMP/bin/pkexec" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STATUS_CALL_LOG"
+if [ "${2:-}" = reconnect ] && [ -n "${STATUS_GATE:-}" ]; then
+    read -r _ <"$STATUS_GATE"
+fi
 if [ "${2:-}" = tailscale-status ]; then
+    if [ -n "${STATUS_SLOW_LOOKUP:-}" ]; then sleep 10; fi
     printf 'Tailscale via WireGuard: %s\n' "${STATUS_TAILSCALE_ROUTE:-off}"
 fi
 EOF
@@ -127,18 +131,42 @@ check_status 200 "" stale
 check_status 204 "" connected
 check_status 200 http://example.test/check connected
 
+# A pending reconnect must release the widget so the next click can open
+# another menu. Keep the first helper blocked until that second click.
+mkfifo "$TMP/gate"
+exec 8<>"$TMP/gate"
+STATUS_HTTP_CODE=000 STATUS_GATE="$TMP/gate" STATUS_MENU_SELECTION='Reconnect WireGuard' \
+  timeout 3 "$REPO_DIR/wireguard-status" menu
+for ((i=0; i<100; i++)); do
+  grep -Fxq "$TMP/bin/helper reconnect wg0" "$STATUS_CALL_LOG" && break
+  sleep 0.02
+done
+grep -Fxq "$TMP/bin/helper reconnect wg0" "$STATUS_CALL_LOG"
+rm -f "$STATUS_MENU_LOG"
+STATUS_SLOW_LOOKUP=1 STATUS_MENU_EXIT=1 timeout 4 "$REPO_DIR/wireguard-status" menu
+grep -Fxq 'Tailscale via WireGuard unavailable' "$STATUS_MENU_LOG"
+grep -Fxq 'Connect WireGuard' "$STATUS_MENU_LOG"
+echo 'done' >&8
+exec 8>&-
+
+# Wait for background actions when checking their effects.
+run_menu() (
+  source "$REPO_DIR/wireguard-status" menu
+  wait
+)
+
 # The full menu routes the chosen action through the installed root helper.
 : >"$STATUS_CALL_LOG"
-STATUS_MENU_SELECTION='Turn on Tailscale via WireGuard' "$REPO_DIR/wireguard-status" menu
+STATUS_MENU_SELECTION='Turn on Tailscale via WireGuard' run_menu
 grep -Fxq "$TMP/bin/helper tailscale-on wg0" "$STATUS_CALL_LOG"
 grep -Fxq 'Connect WireGuard' "$STATUS_MENU_LOG"
 
 : >"$STATUS_CALL_LOG"
-STATUS_TAILSCALE_ROUTE=on STATUS_MENU_SELECTION='Turn off Tailscale via WireGuard' "$REPO_DIR/wireguard-status" menu
+STATUS_TAILSCALE_ROUTE=on STATUS_MENU_SELECTION='Turn off Tailscale via WireGuard' run_menu
 grep -Fxq "$TMP/bin/helper tailscale-off wg0" "$STATUS_CALL_LOG"
 
 : >"$STATUS_CALL_LOG"
-STATUS_MENU_EXIT=1 "$REPO_DIR/wireguard-status" menu
+STATUS_MENU_EXIT=1 run_menu
 test "$(cat "$STATUS_CALL_LOG")" = "$TMP/bin/helper tailscale-status wg0"
 
 if grep -Eq 'Left-click|Right-click|left-click|right-click' "$REPO_DIR/wireguard-status"; then

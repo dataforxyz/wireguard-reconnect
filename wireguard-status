@@ -216,7 +216,7 @@ select_vpn_option() {
 }
 
 settings_menu() {
-    local routing selection action
+    local routing selection
     local -a options=()
     if [ -f "$PORTAL_STATE" ]; then
         notify "VPN" "Captive portal login is active; VPN controls are temporarily locked"
@@ -233,7 +233,7 @@ settings_menu() {
     fi
     [ "$PORTAL_ENABLED" = "1" ] && options+=('Check captive portal')
 
-    routing="$(pkexec "$RECONNECT_HELPER" tailscale-status "$INTERFACE" 2>/dev/null)"
+    routing="$(timeout -k 1s 1s pkexec "$RECONNECT_HELPER" tailscale-status "$INTERFACE" 2>/dev/null)"
     case "$routing" in
         'Tailscale via WireGuard: on') options+=('Turn off Tailscale via WireGuard') ;;
         'Tailscale via WireGuard: off') options+=('Turn on Tailscale via WireGuard') ;;
@@ -241,6 +241,13 @@ settings_menu() {
     esac
 
     selection="$(select_vpn_option WireGuard "${options[@]}")" || return 0
+    # Quattro ignores further clicks until the menu process exits. Leave
+    # serialization to the privileged helper and release the widget's pipes.
+    apply_menu_selection "$selection" </dev/null >/dev/null 2>&1 &
+}
+
+apply_menu_selection() {
+    local selection="$1" action
     case "$selection" in
         'Connect WireGuard') action=up ;;
         'Reconnect WireGuard') reconnect ;;
