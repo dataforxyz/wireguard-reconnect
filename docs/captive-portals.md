@@ -8,7 +8,9 @@ Re-run the installer to change these persisted choices.
 
 When automatic detection is enabled, the monitor starts portal handling only
 after a protected WireGuard reconnect
-still cannot pass traffic on Wi-Fi. Manual fallback uses the same transaction:
+still cannot pass traffic on Wi-Fi. If the Wi-Fi link appears before the
+default route, the monitor retries once after the burst of network events.
+Manual fallback uses the same transaction:
 
 ```bash
 make portal
@@ -26,8 +28,19 @@ Automatic launch requires:
 - two concrete portal-like probe responses; and
 - per-BSSID and global rate limits.
 
-DNS errors, timeouts, server errors, or only one usable detector are
-inconclusive and never open a browser. Network, BSSID, route, or session changes
+The isolated checker asks Google and Cloudflare for HTTP 204 and checks the
+expected content from Apple, Microsoft and NeverSSL. Two independent signs of
+interception can trigger login even when another service times out or the
+network lets some checks through. DNS errors, timeouts and server errors
+do not count as interception. A single redirect cannot open a browser.
+
+The browser starts on a plain HTTP address that showed interception. Use
+`make portal DOMAIN=wifi.example.com` to supply the login address yourself.
+This changes the starting page and keeps the same detection requirements.
+Login completes once at least three checks match their expected responses
+and fewer than two still indicate interception.
+
+Network, BSSID, route, or session changes
 cancel the transaction and return fail-closed.
 
 ## Isolated transaction
@@ -40,13 +53,20 @@ Automatic and manual modes:
 4. enable and remember only required per-interface forwarding state;
 5. allow namespace DNS, HTTP, HTTPS, and QUIC while rejecting host-service and
    other namespace traffic;
-6. probe independent Google and Cloudflare HTTP-204 endpoints;
+6. check for interception through the physical network;
 7. open a Chromium-family browser with a fresh temporary profile only after
    interception is confirmed;
 8. resolve and stage the WireGuard endpoint from the isolated namespace;
 9. verify removal of browser/profile, namespace, NAT table, veth, and forwarding
    changes; and
 10. reconnect WireGuard and verify route and real HTTP traffic.
+
+Temporary IPv4 policy rules keep the portal browser and its replies on the
+physical network even when a Tailscale exit node supplies a default route.
+The helper reserves priority 100 during login and stops if it is already
+occupied. It removes both rules during cleanup. It leaves the Tailscale daemon,
+exit-node selection and DNS preferences alone. Normal host traffic stays
+behind the kill switch.
 
 Endpoint candidates discovered during portal mode remain runtime-only until
 traffic succeeds through WireGuard. They cannot overwrite ordinary persistent

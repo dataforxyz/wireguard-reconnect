@@ -55,7 +55,8 @@ fi
 [ "$TAILSCALE_ENABLED" = "1" ] || TAILSCALE_ENABLED="0"
 TAILSCALE_TRANSPORT_FILE="/etc/wireguard-reconnect/tailscale-via-wireguard"
 TAILSCALE_TRANSPORT_STATE="/run/wireguard-reconnect.tailscale-transport"
-CHECK_URL="${WIREGUARD_CHECK_URL:-http://connectivitycheck.gstatic.com/generate_204}"
+DEFAULT_CHECK_URL=http://connectivitycheck.gstatic.com/generate_204
+CHECK_URL="${WIREGUARD_CHECK_URL:-$DEFAULT_CHECK_URL}"
 CHECK_TIMEOUT="${WIREGUARD_CHECK_TIMEOUT:-4}"
 
 umask 077
@@ -303,7 +304,8 @@ vpn_traffic_verified() {
     ip -4 route get 9.9.9.9 2>/dev/null | grep -q " dev ${IFACE}\\b" || return 1
     code="$(curl --interface "$IFACE" --silent --show-error --max-time "$CHECK_TIMEOUT" \
         --output /dev/null --write-out '%{http_code}' "$CHECK_URL" 2>/dev/null || true)"
-    [ "$code" = "204" ] || [ "$code" = "200" ]
+    # A login page can return 200 instead of the expected empty response.
+    [ "$code" = "204" ] || { [ "$CHECK_URL" != "$DEFAULT_CHECK_URL" ] && [ "$code" = "200" ]; }
 }
 
 arm_and_verify_kill_switch() {

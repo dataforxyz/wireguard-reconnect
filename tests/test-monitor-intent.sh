@@ -12,10 +12,23 @@ cat >"$TMP/bin/ip" <<'EOF'
 #!/bin/bash
 if [ "${1:-}" = "link" ] && [ "${2:-}" = "show" ]; then exit 1; fi
 if [ "${1:-}" = "-4" ] && [ "${2:-}" = "route" ] && [ "${3:-}" = "show" ]; then
+  if [ -n "${LATE_ROUTE:-}" ] && [ ! -e "$LATE_ROUTE" ]; then
+    touch "$LATE_ROUTE"
+    exit 0
+  fi
   echo 'default via 192.0.2.1 dev wlan0'
   exit 0
 fi
 if [ "${1:-}" = "monitor" ]; then
+  if [ -n "${LATE_ROUTE:-}" ]; then
+    for _ in {1..100}; do
+      [ ! -e "$LATE_ROUTE" ] || break
+      sleep 0.01
+    done
+    echo 'default via 192.0.2.1 dev wlan0'
+    echo '192.0.2.0/24 dev wlan0'
+    sleep 2.5
+  fi
   /usr/bin/sleep 0.2
   exit 0
 fi
@@ -54,7 +67,8 @@ run_monitor() {
     WIREGUARD_KILLSWITCH=1 \
     WIREGUARD_GUARD_CHECK_INTERVAL=0.05 \
     WIREGUARD_AUTO_PORTAL=0 \
-    WIREGUARD_MONITOR_DEBOUNCE=0 \
+    WIREGUARD_MONITOR_RETRY_LOCK="$TMP/run/retry.lock" \
+    WIREGUARD_MONITOR_DEBOUNCE="${TEST_DEBOUNCE:-0}" \
     WIREGUARD_MONITOR_STABILIZE_DELAY=0 \
     "$REPO_DIR/wireguard-monitor"
 }
@@ -68,5 +82,11 @@ test ! -e "$TMP/run/calls"
 printf 'wg0\n' >"$TMP/run/intent"
 run_monitor
 grep -Fxq 'auto-up wg0' "$TMP/run/calls"
+
+# The first link check has no route. Two events within the debounce
+# interval must produce exactly one repair once the route is available.
+: >"$TMP/run/calls"
+LATE_ROUTE="$TMP/run/ready" TEST_DEBOUNCE=2 run_monitor
+[ "$(cat "$TMP/run/calls")" = "auto-up wg0" ]
 
 printf 'monitor boot-intent separation tests: OK\n'

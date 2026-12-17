@@ -71,7 +71,9 @@ The local nftables watchdog runs every 15 seconds. External portal/recovery
 checks are separately serialized and occur at most once every 60 seconds while
 VPN intent and a physical route are present. Netlink events remain immediate.
 
-Connectivity checks use configurable Google and Cloudflare HTTP-204 endpoints.
+The default WireGuard health check requires HTTP 204 from Google. A custom
+`WIREGUARD_CHECK_URL` can also return HTTP 200. Isolated portal checks use
+Google, Cloudflare, Apple, Microsoft and NeverSSL.
 The project has no analytics or project-owned telemetry server, but those
 providers can observe ordinary request metadata.
 
@@ -104,3 +106,6 @@ install-time settings; re-run the installer to change them. Runtime service drop
 - `WG_KILLSWITCH_LOG_KEEP_LINES=1000`
 - `WIREGUARD_PORTAL_CHECK_URL_PRIMARY=http://connectivitycheck.gstatic.com/generate_204`
 - `WIREGUARD_PORTAL_CHECK_URL_SECONDARY=http://cp.cloudflare.com/generate_204`
+- `WIREGUARD_PORTAL_CHECK_URL_APPLE=http://captive.apple.com/hotspot-detect.html`
+- `WIREGUARD_PORTAL_CHECK_URL_MICROSOFT=http://www.msftconnecttest.com/connecttest.txt`
+- `WIREGUARD_PORTAL_CHECK_URL_NEVERSSL=http://neverssl.com/`

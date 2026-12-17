@@ -17,6 +17,12 @@ All notable public changes are documented here. The project follows
 
 ### Changed
 
+- Check five independent sites for captive portals so a blocked or whitelisted
+  detector no longer prevents login. Require HTTP 204 from the default
+  WireGuard health check to avoid treating a login page as a working tunnel.
+- Keep the isolated login browser on the physical network when Tailscale
+  provides an exit route, without changing Tailscale preferences.
+
 - Fixed Tailscale startup routing so opt-in transport and tailnet rules are
   installed before daemon login and remain ready for routes arriving later.
 - Fixed explicit Tailscale integration so marked control, DERP, and peer

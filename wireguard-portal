@@ -22,6 +22,7 @@ NS_ADDR="10.254.254.2/30"
 NS_GATEWAY="10.254.254.1"
 PORTAL_TABLE_FAMILY="ip"
 PORTAL_TABLE_NAME="wg_portal"
+PORTAL_RULE_PRIORITY=100
 PORTAL_STATE="/run/wireguard-portal.active"
 PORTAL_LOCK="/run/wireguard-portal.lock"
 PORTAL_LOG="/run/wireguard-portal.log"
@@ -29,6 +30,9 @@ PORTAL_ENDPOINT_CANDIDATE="/run/wg-killswitch.portal-candidate"
 PERSISTENT_ENDPOINT_CACHE="/var/lib/wg-killswitch/endpoint"
 CHECK_URL="${WIREGUARD_PORTAL_CHECK_URL_PRIMARY:-http://connectivitycheck.gstatic.com/generate_204}"
 SECONDARY_CHECK_URL="${WIREGUARD_PORTAL_CHECK_URL_SECONDARY:-http://cp.cloudflare.com/generate_204}"
+APPLE_CHECK_URL="${WIREGUARD_PORTAL_CHECK_URL_APPLE:-http://captive.apple.com/hotspot-detect.html}"
+MICROSOFT_CHECK_URL="${WIREGUARD_PORTAL_CHECK_URL_MICROSOFT:-http://www.msftconnecttest.com/connecttest.txt}"
+NEVERSSL_CHECK_URL="${WIREGUARD_PORTAL_CHECK_URL_NEVERSSL:-http://neverssl.com/}"
 CHECK_TIMEOUT=5
 POLL_INTERVAL=2
 PORTAL_TIMEOUT=600
@@ -68,7 +72,7 @@ valid_url() {
 normalize_url() {
     local value="$1"
     if [ -z "$value" ]; then
-        printf '%s\n' "$CHECK_URL"
+        printf '%s\n' "$NEVERSSL_CHECK_URL"
     elif [[ "$value" =~ ^https?:// ]]; then
         printf '%s\n' "$value"
     else
@@ -118,25 +122,71 @@ dns_servers() {
     } | awk 'NF && !seen[$0]++'
 }
 
-probe_code() {
-    local namespace="$1" url="${2:-$CHECK_URL}"
-    ip netns exec "$namespace" curl --silent --show-error --max-time "$CHECK_TIMEOUT" \
-        --output /dev/null --write-out '%{http_code}' "$url" 2>/dev/null || true
+classify_probe_response() {
+    local status="$1" expected="$2" marker="$3" body="$4"
+    if [[ "$status" =~ ^3[0-9][0-9]$ ]] || [ "$status" = "511" ]; then
+        printf 'portal\n'
+    elif [ "$status" = "$expected" ] && { [ -z "$marker" ] || [[ "$body" == *"$marker"* ]]; }; then
+        printf 'online\n'
+    elif [[ "$status" =~ ^2[0-9][0-9]$ ]]; then
+        printf 'portal\n'
+    else
+        printf 'unknown\n'
+    fi
 }
 
 probe_online() {
-    local namespace="$1" primary secondary
-    primary="$(probe_code "$namespace" "$CHECK_URL")"
-    secondary="$(probe_code "$namespace" "$SECONDARY_CHECK_URL")"
-    [ "$primary" = "204" ] && [ "$secondary" = "204" ]
+    local namespace="$1"
+    run_probe_set "$namespace" || return 1
+    probes_confirm_online
 }
 
-portal_interception_detected() {
-    local primary="$1" secondary="$2"
-    { [[ "$primary" =~ ^[23][0-9][0-9]$ ]] || [ "$primary" = "511" ]; } && \
-        [ "$primary" != "204" ] || return 1
-    { [[ "$secondary" =~ ^[23][0-9][0-9]$ ]] || [ "$secondary" = "511" ]; } && \
-        [ "$secondary" != "204" ] || return 1
+# Probe the independent HTTP connectivity checks. Status codes alone are
+# ambiguous for Apple, Microsoft, and NeverSSL because their expected response
+# is HTTP 200. Validate their small known response markers as well.
+probe_state() {
+    local namespace="$1" url="$2" expected="$3" marker="$4" response status body
+    if ! response="$(ip netns exec "$namespace" curl --silent --show-error --max-time "$CHECK_TIMEOUT" \
+        --max-filesize 65536 --output - --write-out $'\n%{http_code}' "$url" 2>/dev/null)"; then
+        printf 'unknown\n'
+        return 0
+    fi
+    status="${response##*$'\n'}"
+    body="${response%$'\n'*}"
+    classify_probe_response "$status" "$expected" "$marker" "$body"
+}
+
+run_probe_set() {
+    local namespace="$1" index
+    local -a urls=("$CHECK_URL" "$SECONDARY_CHECK_URL" "$APPLE_CHECK_URL" "$MICROSOFT_CHECK_URL" "$NEVERSSL_CHECK_URL")
+    local -a results
+    # Start all five checks together. Read one line per descriptor in order
+    # so that the browser can retry the original intercepted URL.
+    mapfile -t results < <(cat \
+        <(probe_state "$namespace" "${urls[0]}" 204 "") \
+        <(probe_state "$namespace" "${urls[1]}" 204 "") \
+        <(probe_state "$namespace" "${urls[2]}" 200 "Success") \
+        <(probe_state "$namespace" "${urls[3]}" 200 "Microsoft Connect Test") \
+        <(probe_state "$namespace" "${urls[4]}" 200 "NeverSSL"))
+    PROBE_ONLINE_COUNT=0
+    PROBE_PORTAL_COUNT=0
+    PROBE_BROWSER_URL=""
+    [ "${#results[@]}" -eq 5 ] || return 1
+    for index in "${!results[@]}"; do
+        case "${results[$index]}" in
+            online) PROBE_ONLINE_COUNT=$((PROBE_ONLINE_COUNT + 1)) ;;
+            portal)
+                PROBE_PORTAL_COUNT=$((PROBE_PORTAL_COUNT + 1))
+                # Never pass an untrusted redirect target to the browser command.
+                [ -n "$PROBE_BROWSER_URL" ] || PROBE_BROWSER_URL="${urls[$index]}"
+                ;;
+        esac
+    done
+}
+
+probes_confirm_online() {
+    # A whitelist must not immediately close the browser after it opens.
+    (( PROBE_ONLINE_COUNT >= 3 && PROBE_PORTAL_COUNT < 2 ))
 }
 
 kill_browser() {
@@ -242,6 +292,9 @@ cleanup_namespace() {
         [ -n "$PHYSICAL_IFACE" ] || PHYSICAL_IFACE="$(awk -F= '$1 == "PHYSICAL_IFACE" {print $2; exit}' "$PORTAL_STATE" 2>/dev/null || true)"
         [ -n "$PORTAL_FORWARD_PREVIOUS" ] || PORTAL_FORWARD_PREVIOUS="$(awk -F= '$1 == "PORTAL_FORWARD_PREVIOUS" {print $2; exit}' "$PORTAL_STATE" 2>/dev/null || true)"
         [ -n "$PHYSICAL_FORWARD_PREVIOUS" ] || PHYSICAL_FORWARD_PREVIOUS="$(awk -F= '$1 == "PHYSICAL_FORWARD_PREVIOUS" {print $2; exit}' "$PORTAL_STATE" 2>/dev/null || true)"
+        if grep -Fxq PORTAL_POLICY_RULES=1 "$PORTAL_STATE"; then
+            remove_portal_routes || return 1
+        fi
     fi
     # Restore per-interface forwarding while the portal-only gate still exists.
     # The global ip_forward/router role is never changed.
@@ -390,6 +443,33 @@ abort_portal() {
     exit "$rc"
 }
 
+# Tailscale exit nodes can capture forwarded traffic through table 52.
+# Match only the namespace address in both directions. Strict reverse-path
+# filtering also needs the reverse lookup to work without an ingress device.
+install_portal_routes() {
+    local existing
+    existing="$(ip -4 rule show pref "$PORTAL_RULE_PRIORITY")" || return 1
+    if [ -n "$existing" ]; then
+        log "policy rule priority $PORTAL_RULE_PRIORITY is already in use"
+        return 1
+    fi
+    # Record ownership before either mutation so interrupted setup is recoverable.
+    printf 'PORTAL_POLICY_RULES=1\n' >>"$PORTAL_STATE" || return 1
+    ip -4 rule add pref "$PORTAL_RULE_PRIORITY" from 10.254.254.2 lookup main || return 1
+    ip -4 rule add pref "$PORTAL_RULE_PRIORITY" to 10.254.254.2 lookup main
+}
+
+remove_portal_routes() {
+    local remaining
+    ip -4 rule del pref "$PORTAL_RULE_PRIORITY" from 10.254.254.2 lookup main 2>/dev/null || true
+    ip -4 rule del pref "$PORTAL_RULE_PRIORITY" to 10.254.254.2 lookup main 2>/dev/null || true
+    remaining="$(ip -4 rule show pref "$PORTAL_RULE_PRIORITY")" || return 1
+    if [ -n "$remaining" ]; then
+        log "CRITICAL: could not verify removal of isolated portal routing rules"
+        return 1
+    fi
+}
+
 setup_namespace() {
     local physical="$1" dns
 
@@ -418,6 +498,7 @@ setup_namespace() {
     ip netns exec "$NS" ip route add default via "$NS_GATEWAY" dev "$NS_IFACE"
 
     capture_forwarding_state "$physical"
+    install_portal_routes
     nft delete table "$PORTAL_TABLE_FAMILY" "$PORTAL_TABLE_NAME" 2>/dev/null || true
     nft add table "$PORTAL_TABLE_FAMILY" "$PORTAL_TABLE_NAME"
     nft "add chain $PORTAL_TABLE_FAMILY $PORTAL_TABLE_NAME postrouting { type nat hook postrouting priority srcnat; policy accept; }"
@@ -491,7 +572,7 @@ launch_browser() {
 }
 
 run_portal() {
-    local physical url elapsed code primary_code secondary_code network_id
+    local physical url started code network_id
     [ "$(id -u)" -eq 0 ] || { echo "Production portal mode must run as root" >&2; return 2; }
     if [ "${WIREGUARD_PORTAL_LOCK_HELD:-0}" = "1" ]; then
         flock -n 8 || { echo "Inherited captive-portal lock is invalid" >&2; return 1; }
@@ -548,18 +629,21 @@ run_portal() {
 
     setup_namespace "$physical"
     enable_forwarding || abort_portal 1
-    primary_code="$(probe_code "$NS" "$CHECK_URL")"
-    secondary_code="$(probe_code "$NS" "$SECONDARY_CHECK_URL")"
-    code="primary=${primary_code:-000} secondary=${secondary_code:-000}"
-    if [ "$primary_code" = "204" ] && [ "$secondary_code" = "204" ]; then
-        log "no captive portal detected; independent probes returned HTTP 204 ($code)"
-    elif portal_interception_detected "$primary_code" "$secondary_code"; then
-        log "captive portal confirmed by two HTTP interception responses ($code)"
+    run_probe_set "$NS"
+    code="online=$PROBE_ONLINE_COUNT intercepted=$PROBE_PORTAL_COUNT unavailable=$((5 - PROBE_ONLINE_COUNT - PROBE_PORTAL_COUNT))"
+    if probes_confirm_online; then
+        log "no captive portal detected; $PROBE_ONLINE_COUNT of five independent checks matched expected responses ($code)"
+    elif (( PROBE_PORTAL_COUNT >= 2 )); then
+        log "captive portal confirmed by multiple independent HTTP checks ($code)"
+        [ -n "$REQUESTED_URL" ] || url="$PROBE_BROWSER_URL"
         launch_browser "$url" || abort_portal 1
-        elapsed=0
-        while [ "$elapsed" -lt "$PORTAL_TIMEOUT" ]; do
+        started=$SECONDS
+        while true; do
+            if (( SECONDS - started >= PORTAL_TIMEOUT )); then
+                log "portal login timed out after ${PORTAL_TIMEOUT}s"
+                abort_portal 1
+            fi
             sleep "$POLL_INTERVAL"
-            elapsed=$((elapsed + POLL_INTERVAL))
             if [ "$(physical_interface)" != "$physical" ] || \
                [ "$(network_fingerprint "$physical")" != "$network_id" ]; then
                 log "physical network changed during portal login; cancelling and returning fail-closed"
@@ -570,7 +654,7 @@ run_portal() {
                 abort_portal 1
             fi
             if probe_online "$NS"; then
-                log "portal authentication detected after ${elapsed}s"
+                log "portal authentication detected after $((SECONDS - started))s"
                 break
             fi
             if ! kill -0 "$BROWSER_PID" 2>/dev/null; then
@@ -578,10 +662,6 @@ run_portal() {
                 abort_portal 1
             fi
         done
-        if [ "$elapsed" -ge "$PORTAL_TIMEOUT" ] && ! probe_online "$NS"; then
-            log "portal login timed out after ${PORTAL_TIMEOUT}s"
-            abort_portal 1
-        fi
     else
         log "portal detection was inconclusive; refusing to open a browser ($code)"
         abort_portal 1
@@ -630,7 +710,6 @@ simulate_portal() {
 case "$ACTION" in
     run) run_portal ;;
     simulate) simulate_portal "$@" ;;
-    classify-probes) portal_interception_detected "${2:-}" "${3:-}" ;;
     session-active) active_local_graphical_session "${2:-}" ;;
     *) echo "Usage: wireguard-portal run <wg-iface> [url] <caller-uid> | simulate <url>" >&2; exit 2 ;;
 esac

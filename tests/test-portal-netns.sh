@@ -2,6 +2,8 @@
 # Rootless kernel-level smoke test for the portal veth and nftables boundaries.
 set -euo pipefail
 
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PORTAL_HELPER="$REPO_DIR/wireguard-portal"
 if [ "${PORTAL_NETNS_INNER:-0}" != "1" ]; then
     if ! command -v unshare >/dev/null 2>&1 || ! unshare -Urn true 2>/dev/null; then
         echo "portal namespace kernel test: SKIP (unprivileged user namespaces unavailable)"
@@ -90,6 +92,22 @@ sysctl -q -w net.ipv4.conf.uplink0.forwarding=1
 sysctl -q -w net.ipv4.conf.existing0.forwarding=1
 [ "$(sysctl -n net.ipv4.ip_forward)" = "0" ]
 
+# Model Tailscale's exit-node route in policy table 52. The portal's narrowly
+# scoped policy rules must keep only its forwarded requests and their replies
+# on the physical uplink.
+ip link add tailscale0 type dummy
+ip link set tailscale0 up
+ip route add default dev uplink0
+ip route add default dev tailscale0 table 52
+ip rule add pref 5210 lookup 52
+# Load the production functions without dispatching a portal transaction.
+# shellcheck disable=SC1090
+source <(sed '/^case /,$d' "$PORTAL_HELPER")
+export PORTAL_STATE=/dev/null
+install_portal_routes
+ip -4 route get 9.9.9.9 | grep -q 'dev tailscale0'
+ip -4 route get 9.9.9.9 from 10.254.254.2 iif wgportal0 | grep -q 'dev uplink0'
+ip -4 route get 10.254.254.2 from 10.200.0.2 iif uplink0 | grep -q 'dev wgportal0'
 nsenter -t "$INTERNET_PID" -n python3 -m http.server 80 --bind 10.200.0.2 >/dev/null 2>&1 &
 SERVER_PIDS+=("$!")
 nsenter -t "$INTERNET_PID" -n python3 -m http.server 22 --bind 10.200.0.2 >/dev/null 2>&1 &
@@ -132,6 +150,14 @@ if nsenter -t "$INTERNET_PID" -n curl --silent --max-time 1 http://10.210.0.2/ >
     echo "new physical-interface forwarding unexpectedly bypassed the conditional gate" >&2
     exit 1
 fi
+
+remove_portal_routes
+remove_portal_routes
+ip -4 route get 9.9.9.9 | grep -q 'dev tailscale0'
+ip rule del pref 5210 lookup 52
+ip route del default dev tailscale0 table 52
+ip route del default dev uplink0
+ip link del tailscale0
 
 # Model a host whose physical interface was already forwarding: production
 # omits the conditional gate, so an unrelated pre-existing private route must

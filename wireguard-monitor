@@ -11,7 +11,8 @@ set -u
 IFACE="${WIREGUARD_INTERFACE:-wg0}"
 DEBOUNCE="${WIREGUARD_MONITOR_DEBOUNCE:-5}"
 STABILIZE_DELAY="${WIREGUARD_MONITOR_STABILIZE_DELAY:-2}"
-CHECK_URL="${WIREGUARD_CHECK_URL:-http://connectivitycheck.gstatic.com/generate_204}"
+DEFAULT_CHECK_URL="http://connectivitycheck.gstatic.com/generate_204"
+CHECK_URL="${WIREGUARD_CHECK_URL:-$DEFAULT_CHECK_URL}"
 CHECK_ROUTE_IP="${WIREGUARD_CHECK_ROUTE_IP:-9.9.9.9}"
 CHECK_TIMEOUT="${WIREGUARD_CHECK_TIMEOUT:-4}"
 INTENT_STATE="${WIREGUARD_INTENT_STATE:-/run/wireguard-reconnect.enabled}"
@@ -33,6 +34,7 @@ SYS_CLASS_NET="${WIREGUARD_SYS_CLASS_NET:-/sys/class/net}"
 USER_RUNTIME_ROOT="${WIREGUARD_USER_RUNTIME_ROOT:-/run/user}"
 ACTION_LOCK="${WIREGUARD_MONITOR_LOCK:-/run/wireguard-monitor-action.lock}"
 RECONNECT_LOCK="${WIREGUARD_RECONNECT_LOCK:-/run/wireguard-reconnect.lock}"
+TRIGGER_RETRY_LOCK="${WIREGUARD_MONITOR_RETRY_LOCK:-/run/wireguard-monitor-retry.lock}"
 GUARD_CHECK_INTERVAL="${WIREGUARD_GUARD_CHECK_INTERVAL:-15}"
 [[ "$PORTAL_COOLDOWN" =~ ^[0-9]+$ ]] || PORTAL_COOLDOWN=300
 [[ "$PORTAL_GLOBAL_COOLDOWN" =~ ^[0-9]+$ ]] || PORTAL_GLOBAL_COOLDOWN=30
@@ -63,7 +65,7 @@ vpn_online() {
     ip -4 route get "$CHECK_ROUTE_IP" 2>/dev/null | grep -q " dev ${IFACE}\\b" || return 1
     code="$(curl --interface "$IFACE" --silent --show-error --max-time "$CHECK_TIMEOUT" \
         --output /dev/null --write-out '%{http_code}' "$CHECK_URL" 2>/dev/null || true)"
-    [ "$code" = "204" ] || [ "$code" = "200" ]
+    [ "$code" = "204" ] || { [ "$CHECK_URL" != "$DEFAULT_CHECK_URL" ] && [ "$code" = "200" ]; }
 }
 
 physical_default_interface() {
@@ -142,6 +144,7 @@ maybe_auto_portal() (
     # call may reconnect without using the monitor lock.
     exec 5>"$RECONNECT_LOCK"
     flock -n 5 || return 1
+    vpn_intended_on || return 1
     [ -f "$PORTAL_STATE" ] && return 1
     underlay_online || return 1
     # Recheck after owning both locks. A reconnect may have completed between
@@ -212,6 +215,15 @@ trigger_repair() {
     local now reason="${1:-network event}"
     now="$(date +%s)"
     if (( now - LAST_TRIGGER < DEBOUNCE )); then
+        # A link or address event can arrive before the new default route.
+        # Preserve one trailing health check so the initial repair's early
+        # underlay check cannot swallow the route event that completes Wi-Fi.
+        (
+            exec 7>"$TRIGGER_RETRY_LOCK"
+            flock -n 7 || exit 0
+            sleep "$DEBOUNCE"
+            repair_if_needed "settled physical network change"
+        ) &
         return 0
     fi
     LAST_TRIGGER="$now"
