@@ -242,9 +242,9 @@ settings_menu() {
     selection="$(select_vpn_option WireGuard "${options[@]}")" || return 0
     case "$selection" in
         'Connect WireGuard') action=up ;;
-        'Reconnect WireGuard') reconnect; return ;;
-        'Disconnect and disable leak protection') disconnect; return ;;
-        'Check captive portal') portal; return ;;
+        'Reconnect WireGuard') reconnect ;;
+        'Disconnect and disable leak protection') disconnect ;;
+        'Check captive portal') portal ;;
         'Turn on Tailscale via WireGuard') action=tailscale-on ;;
         'Turn off Tailscale via WireGuard') action=tailscale-off ;;
         'Tailscale via WireGuard unavailable')
