@@ -50,4 +50,10 @@ make -s -C "$REPO_DIR" portal \
   DOMAIN=http://hotel.portal.test/login
 grep -Fxq '/mock/wireguard-reconnect portal wg0 http://hotel.portal.test/login' "$MAKE_CONTROL_CALL_LOG"
 
-printf 'make reset and one-command portal dispatch tests: OK\n'
+for action in tailscale-on tailscale-off tailscale-status; do
+  make -s -C "$REPO_DIR" "$action" \
+    PKEXEC="$TMP/pkexec" PRIVILEGED_HELPER=/mock/wireguard-reconnect INTERFACE=wg5
+  grep -Fxq "/mock/wireguard-reconnect $action wg5" "$MAKE_CONTROL_CALL_LOG"
+done
+
+printf 'Make control dispatch tests: OK\n'

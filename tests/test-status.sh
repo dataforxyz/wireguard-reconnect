@@ -23,6 +23,9 @@ EOF
 cat >"$TMP/bin/pkexec" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STATUS_CALL_LOG"
+if [ "${2:-}" = tailscale-status ]; then
+    printf 'Tailscale via WireGuard: %s\n' "${STATUS_TAILSCALE_ROUTE:-off}"
+fi
 EOF
 
 cat >"$TMP/bin/pkill" <<'EOF'
@@ -103,6 +106,20 @@ guarded_status="$(WIREGUARD_AUTORECONNECT=0 "$REPO_DIR/wireguard-status")"
 grep -Fq '"class": "disconnected"' <<<"$guarded_status"
 grep -Fq 'kill switch is armed' <<<"$guarded_status"
 test ! -s "$STATUS_CALL_LOG"
+
+# The full menu routes the chosen action through the installed root helper.
+: >"$STATUS_CALL_LOG"
+STATUS_MENU_SELECTION='Turn on Tailscale via WireGuard' "$REPO_DIR/wireguard-status" menu
+grep -Fxq "$TMP/bin/helper tailscale-on wg0" "$STATUS_CALL_LOG"
+grep -Fxq 'Connect WireGuard' "$STATUS_MENU_LOG"
+
+: >"$STATUS_CALL_LOG"
+STATUS_TAILSCALE_ROUTE=on STATUS_MENU_SELECTION='Turn off Tailscale via WireGuard' "$REPO_DIR/wireguard-status" menu
+grep -Fxq "$TMP/bin/helper tailscale-off wg0" "$STATUS_CALL_LOG"
+
+: >"$STATUS_CALL_LOG"
+STATUS_MENU_EXIT=1 "$REPO_DIR/wireguard-status" menu
+test "$(cat "$STATUS_CALL_LOG")" = "$TMP/bin/helper tailscale-status wg0"
 
 if grep -Eq 'Left-click|Right-click|left-click|right-click' "$REPO_DIR/wireguard-status"; then
   echo "unsafe click instruction remains in wireguard-status" >&2

@@ -30,8 +30,8 @@ widget that understands the helper’s JSON output is required separately.
 
 The migrated workstation’s custom QML status widget is configured to:
 
-- poll `env WIREGUARD_AUTORECONNECT=0 wireguard-status` every ten seconds;
-- invoke `wireguard-status toggle` on middle-click;
+- poll `env WIREGUARD_AUTORECONNECT=0 WIREGUARD_CLICK_MENU=1 wireguard-status` every ten seconds;
+- open `wireguard-status menu` on middle-click for connection, recovery, and Tailscale routing controls;
 - leave left- and right-click unbound;
 - display the JSON `text`, `tooltip`, and `class` returned by the helper.
 

@@ -201,6 +201,70 @@ run_wg_action() {
     return "$rc"
 }
 
+select_vpn_option() {
+    local title="$1"
+    shift
+    if command -v omarchy-menu-select >/dev/null 2>&1; then
+        omarchy-menu-select "$title" "$@" 2>/dev/null
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --list --title="$title" --column=Action "$@" 2>/dev/null
+    else
+        notify -u critical "VPN menu unavailable" "Install the Omarchy menu or Zenity."
+        return 1
+    fi
+}
+
+settings_menu() {
+    local routing selection action
+    local -a options=()
+    if [ -f "$PORTAL_STATE" ]; then
+        notify "VPN" "Captive portal login is active; VPN controls are temporarily locked"
+        return 0
+    fi
+
+    if ip link show "$INTERFACE" >/dev/null 2>&1; then
+        options+=('Reconnect WireGuard' 'Disconnect and disable leak protection')
+    else
+        options+=('Connect WireGuard')
+        if vpn_intended_on; then
+            options+=('Disconnect and disable leak protection')
+        fi
+    fi
+    [ "$PORTAL_ENABLED" = "1" ] && options+=('Check captive portal')
+
+    routing="$(pkexec "$RECONNECT_HELPER" tailscale-status "$INTERFACE" 2>/dev/null)"
+    case "$routing" in
+        'Tailscale via WireGuard: on') options+=('Turn off Tailscale via WireGuard') ;;
+        'Tailscale via WireGuard: off') options+=('Turn on Tailscale via WireGuard') ;;
+        *) options+=('Tailscale via WireGuard unavailable') ;;
+    esac
+
+    selection="$(select_vpn_option WireGuard "${options[@]}")" || return 0
+    case "$selection" in
+        'Connect WireGuard') action=up ;;
+        'Reconnect WireGuard') reconnect; return ;;
+        'Disconnect and disable leak protection') disconnect; return ;;
+        'Check captive portal') portal; return ;;
+        'Turn on Tailscale via WireGuard') action=tailscale-on ;;
+        'Turn off Tailscale via WireGuard') action=tailscale-off ;;
+        'Tailscale via WireGuard unavailable')
+            notify -u critical "Tailscale routing unavailable" "Check the installed WireGuard helper."
+            return 1
+            ;;
+        *) return 0 ;;
+    esac
+
+    if ! run_wg_action "$action" "$INTERFACE"; then
+        notify -u critical "WireGuard action failed" "$(last_log_line)"
+        return 1
+    fi
+    case "$action" in
+        up) notify "VPN" "WireGuard connected: $INTERFACE" ;;
+        tailscale-on) notify "VPN" "Tailscale via WireGuard is on" ;;
+        tailscale-off) notify "VPN" "Tailscale via WireGuard is off" ;;
+    esac
+}
+
 recovery_menu() {
     local selection
     local -a options=('Restart WireGuard')
@@ -420,7 +484,7 @@ auto_reconnect() {
 }
 
 status() {
-    local iface tooltip gap guard_hint auto_hint recovery_hint
+    local iface tooltip gap guard_hint auto_hint recovery_hint connected_hint disconnected_hint
     if kill_switch_intended_on; then
         guard_hint="Kill switch is armed against public fallback"
     else
@@ -438,6 +502,14 @@ status() {
     else
         recovery_hint="restart or disconnect"
     fi
+    connected_hint="Middle-click to disconnect"
+    disconnected_hint="Middle-click to connect"
+    recovery_hint="Middle-click for recovery options: $recovery_hint"
+    if [ "${WIREGUARD_CLICK_MENU:-0}" = "1" ]; then
+        connected_hint="Middle-click to open WireGuard controls"
+        disconnected_hint="$connected_hint"
+        recovery_hint="$connected_hint"
+    fi
     if [ -f "$PORTAL_STATE" ]; then
         reset_stale_count
         tooltip="VPN: Captive portal login isolated\\nNormal host traffic remains blocked by leak protection\\nThe ephemeral portal browser will close automatically after login"
@@ -452,10 +524,10 @@ status() {
     if [ -n "$iface" ]; then
         if vpn_online "$iface"; then
             reset_stale_count
-            tooltip="VPN: Online (${iface})\\nConnectivity check passed through WireGuard\\nMiddle-click to disconnect"
+            tooltip="VPN: Online (${iface})\\nConnectivity check passed through WireGuard\\n${connected_hint}"
             echo "{\"text\": \"󰖂\", \"class\": \"connected\", \"tooltip\": \"${tooltip}\"}"
         else
-            tooltip="VPN: Enabled but offline (${iface})\\n$(failure_message)\\n${guard_hint}\\n${auto_hint}\\nMiddle-click for recovery options: ${recovery_hint}"
+            tooltip="VPN: Enabled but offline (${iface})\\n$(failure_message)\\n${guard_hint}\\n${auto_hint}\\n${recovery_hint}"
             echo "{\"text\": \"󰖂\", \"class\": \"stale\", \"tooltip\": \"${tooltip}\"}"
             # Do not bounce wg0 on one missed curl; require consecutive stale
             # polls so transient packet loss/DNS/check-server slowness doesn't
@@ -468,23 +540,26 @@ status() {
         fi
     else
         if vpn_intended_on; then
-            tooltip="VPN: Intended on but interface is missing\\n$(failure_message)\\n${guard_hint}\\n${auto_hint}\\nMiddle-click for recovery options: ${recovery_hint}"
+            tooltip="VPN: Intended on but interface is missing\\n$(failure_message)\\n${guard_hint}\\n${auto_hint}\\n${recovery_hint}"
             echo "{\"text\": \"󰖂\", \"class\": \"stale\", \"tooltip\": \"${tooltip}\"}"
             if [ "$AUTORECONNECT" = "1" ] && { [ "$gap" = "1" ] || record_stale_check; }; then
                 nohup "$0" auto-reconnect >/dev/null 2>&1 &
             fi
         else
             reset_stale_count
+            tooltip="VPN: Disconnected"
             if kill_switch_intended_on; then
-                printf '%s\n' '{"text": "󰖂", "class": "disconnected", "tooltip": "VPN: Disconnected; kill switch is armed\nMiddle-click to connect, or use make disconnect to remove the guard"}'
-            else
-                printf '%s\n' '{"text": "󰖂", "class": "disconnected", "tooltip": "VPN: Disconnected\nMiddle-click to connect"}'
+                tooltip+="; kill switch is armed"
             fi
+            printf '{"text": "󰖂", "class": "disconnected", "tooltip": "%s\\n%s"}\n' "$tooltip" "$disconnected_hint"
         fi
     fi
 }
 
 case "${1:-}" in
+    menu)
+        settings_menu
+        ;;
     toggle)
         toggle
         ;;

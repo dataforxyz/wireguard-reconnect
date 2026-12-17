@@ -65,6 +65,22 @@ abort_uninstall() {
     exit 1
 }
 
+manage_tailscale_transport_rules() {
+    local operation="$1" state=/run/wireguard-reconnect.tailscale-transport table family prefix
+    table="$(cat "$state" 2>/dev/null)" || return 0
+    [[ "$table" =~ ^[0-9]+$ ]] || return 1
+    for family in -4 -6; do
+        prefix=100.64.0.0/10
+        [ "$family" = -4 ] || prefix=fd7a:115c:a1e0::/48
+        /usr/bin/ip "$family" rule "$operation" pref 3 fwmark 0x80000/0xff0000 prohibit protocol 242 2>/dev/null || true
+        /usr/bin/ip "$family" rule "$operation" pref 2 fwmark 0x80000/0xff0000 lookup "$table" protocol 242 2>/dev/null || true
+        /usr/bin/ip "$family" rule "$operation" pref 1 to "$prefix" lookup 52 protocol 242 2>/dev/null || true
+    done
+    if [ "$operation" = del ]; then
+        rm -f "$state"
+    fi
+}
+
 remove_tracked_tailscale_rules() {
     local state=/run/wireguard-reconnect.tailscale-rules pref
     [ -r "$state" ] || return 0
@@ -163,6 +179,7 @@ systemctl stop wireguard-monitor.service wireguard-autostart.service 2>/dev/null
 # and fail-closed nftables guard. Do not delete the helpers if that cleanup fails.
 disconnect_and_remove_guard
 remove_tracked_tailscale_rules
+manage_tailscale_transport_rules del
 
 systemctl disable wireguard-monitor.service wireguard-autostart.service 2>/dev/null || true
 systemctl disable --now wireguard-killswitch.service 2>/dev/null || true

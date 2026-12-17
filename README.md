@@ -216,6 +216,14 @@ make reconnect    # explicitly bounce and reconnect wg0
 make reset        # EMERGENCY full bypass; disables leak protection
 ```
 
+### Tailscale routing
+
+Use `make tailscale-on` to send Tailscale's transport through the connected
+WireGuard tunnel. Use `make tailscale-off` to restore normal routing and
+`make tailscale-status` to check the saved setting. The default is off.
+See the [Tailscale integration guide](docs/tailscale.md) for requirements and
+verification.
+
 ### Captive portals
 
 Automatic portal handling is Wi-Fi-only, active-session restricted, rate

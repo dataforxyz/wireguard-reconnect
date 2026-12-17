@@ -178,6 +178,22 @@ cancel_guard_rollback() {
     rm -f /run/wg-killswitch.rollback-token
 }
 
+manage_tailscale_transport_rules() {
+    local operation="$1" state=/run/wireguard-reconnect.tailscale-transport table family prefix
+    table="$(cat "$state" 2>/dev/null)" || return 0
+    [[ "$table" =~ ^[0-9]+$ ]] || return 1
+    for family in -4 -6; do
+        prefix=100.64.0.0/10
+        [ "$family" = -4 ] || prefix=fd7a:115c:a1e0::/48
+        /usr/bin/ip "$family" rule "$operation" pref 3 fwmark 0x80000/0xff0000 prohibit protocol 242 2>/dev/null || true
+        /usr/bin/ip "$family" rule "$operation" pref 2 fwmark 0x80000/0xff0000 lookup "$table" protocol 242 2>/dev/null || true
+        /usr/bin/ip "$family" rule "$operation" pref 1 to "$prefix" lookup 52 protocol 242 2>/dev/null || true
+    done
+    if [ "$operation" = del ]; then
+        rm -f "$state"
+    fi
+}
+
 cleanup_managed_tailscale_rules() {
     local state=/run/wireguard-reconnect.tailscale-rules pref
     [ -r "$state" ] || return 0
@@ -357,6 +373,7 @@ transition_managed_interface() {
     if [ "$prior_iface_was_present" = "1" ] && [ -n "$prior_installed_interface" ] && \
         [ "$prior_installed_interface" != "$INTERFACE" ]; then
         /usr/bin/wg-quick down "$prior_installed_interface"
+        manage_tailscale_transport_rules del
         if [ "$KILLSWITCH_ENABLED" = "1" ]; then
             /usr/local/bin/wg-killswitch enable "$INTERFACE"
             /usr/local/bin/wg-killswitch status >/dev/null
@@ -478,6 +495,7 @@ managed_paths=(
     /run/wireguard-reconnect.enabled
     /run/wireguard-reconnect.autostart-suppressed
     /run/wireguard-reconnect.tailscale-rules
+    /run/wireguard-reconnect.tailscale-transport
     /run/wireguard-portal.autodetect
     /run/wg-killswitch.portal-candidate
     "$TARGET_HOME/.local/bin/wireguard-status"
@@ -562,6 +580,7 @@ rollback_install() {
     fi
     systemctl disable --now wireguard-monitor.service wireguard-autostart.service wireguard-killswitch.service 2>/dev/null || true
     cleanup_managed_tailscale_rules
+    manage_tailscale_transport_rules del
     # Remove only an interface created by this install attempt, while the guard
     # is still present. A teardown failure retains the new recovery helpers.
     if [ "$requested_iface_was_present" != "1" ] && \
@@ -593,6 +612,7 @@ rollback_install() {
         fi
     done
     restore_managed_tailscale_rules
+    manage_tailscale_transport_rules add
     systemctl daemon-reload 2>/dev/null || true
     if [ "$killswitch_was_enabled" = "1" ]; then systemctl enable wireguard-killswitch.service 2>/dev/null || true; fi
     if [ "$monitor_was_enabled" = "1" ]; then systemctl enable wireguard-monitor.service 2>/dev/null || true; fi
