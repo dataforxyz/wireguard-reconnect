@@ -44,7 +44,7 @@ connection are independently selectable; see [Install](#install).
   dedicated network namespace. Only when independent probes indicate a portal
   does it open an ephemeral Chromium profile inside that namespace and allow its
   DNS/web traffic over the Wi-Fi underlay. Every normal host process remains
-  blocked by the kill switch. After login returns the expected HTTP 204s, the
+  blocked by the kill switch. Once the checks confirm internet access, the
   namespace is destroyed and WireGuard is restored and verified automatically.
 
 ## Architecture
@@ -229,7 +229,9 @@ verification.
 Automatic portal handling is Wi-Fi-only, active-session restricted, rate
 limited, and requires two concrete portal-like probes. It opens only an
 ephemeral Chromium-family browser inside the `wgportal` network namespace;
-ordinary host applications remain behind the kill switch.
+ordinary host applications remain behind the kill switch. The isolated checks
+use Google, Cloudflare, Apple, Microsoft and NeverSSL. Temporary routing rules
+keep portal traffic off Tailscale exit nodes without stopping Tailscale.
 
 ```bash
 make portal

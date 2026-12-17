@@ -8,11 +8,22 @@ mkdir -p "$TMP/bin" "$TMP/run"
 
 cat >"$TMP/bin/ip" <<'EOF'
 #!/bin/bash
+if [ -n "${STATUS_HTTP_CODE:-}" ]; then
+  case "$*" in
+    "link show wg0") exit 0 ;;
+    "-4 route get "*) echo '9.9.9.9 dev wg0'; exit 0 ;;
+  esac
+fi
 # Model the recovery case: wg0 is missing.
 if [ "${1:-}" = "link" ] && [ "${2:-}" = "show" ]; then
   exit 1
 fi
 exit 1
+EOF
+
+cat >"$TMP/bin/curl" <<'EOF'
+#!/bin/bash
+printf '%s' "${STATUS_HTTP_CODE:-000}"
 EOF
 
 cat >"$TMP/bin/wg" <<'EOF'
@@ -106,6 +117,15 @@ guarded_status="$(WIREGUARD_AUTORECONNECT=0 "$REPO_DIR/wireguard-status")"
 grep -Fq '"class": "disconnected"' <<<"$guarded_status"
 grep -Fq 'kill switch is armed' <<<"$guarded_status"
 test ! -s "$STATUS_CALL_LOG"
+
+# A portal page served with HTTP 200 must not turn the indicator green.
+check_status() {
+  STATUS_HTTP_CODE="$1" WIREGUARD_CHECK_URL="$2" WIREGUARD_AUTORECONNECT=0 \
+    "$REPO_DIR/wireguard-status" | grep -Fq "\"class\": \"$3\""
+}
+check_status 200 "" stale
+check_status 204 "" connected
+check_status 200 http://example.test/check connected
 
 # The full menu routes the chosen action through the installed root helper.
 : >"$STATUS_CALL_LOG"

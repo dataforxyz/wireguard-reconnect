@@ -45,7 +45,8 @@ AUTORECONNECT_STALE_THRESHOLD="${WIREGUARD_AUTORECONNECT_STALE_THRESHOLD:-4}"
 # ancient. On such a gap, skip straight to a reconnect attempt instead of
 # waiting for AUTORECONNECT_STALE_THRESHOLD fresh failures (~40s).
 AUTORECONNECT_GAP_THRESHOLD="${WIREGUARD_AUTORECONNECT_GAP_THRESHOLD:-45}"
-CHECK_URL="${WIREGUARD_CHECK_URL:-http://connectivitycheck.gstatic.com/generate_204}"
+DEFAULT_CHECK_URL=http://connectivitycheck.gstatic.com/generate_204
+CHECK_URL="${WIREGUARD_CHECK_URL:-$DEFAULT_CHECK_URL}"
 # Full-tunnel WireGuard is considered online only when normal routing sends
 # internet traffic through the WG interface.  After sleep, systemd-networkd can
 # leave wg0 up while deleting wg-quick's policy rules; a forced
@@ -79,8 +80,8 @@ iface_online() {
     code="$(curl --interface "$iface" --silent --show-error --max-time "$CHECK_TIMEOUT" \
         --output /dev/null --write-out '%{http_code}' "$CHECK_URL" 2>/dev/null || true)"
 
-    # Google's endpoint returns 204.  Accept 200 too for custom check URLs.
-    [ "$code" = "204" ] || [ "$code" = "200" ]
+    # A login page can return 200 instead of the expected empty response.
+    [ "$code" = "204" ] || { [ "$CHECK_URL" != "$DEFAULT_CHECK_URL" ] && [ "$code" = "200" ]; }
 }
 
 route_uses_iface() {

@@ -64,7 +64,7 @@ EOF
 
 cat >"$TMP/bin/curl" <<'EOF'
 #!/bin/bash
-[ "${MOCK_VPN_ONLINE:-0}" = "1" ] && printf '204'
+[ "${MOCK_VPN_ONLINE:-0}" = "1" ] && printf '%s' "${MOCK_CODE:-204}"
 EOF
 
 cat >"$TMP/bin/logger" <<'EOF'
@@ -75,6 +75,7 @@ chmod +x "$TMP/bin/"*
 
 printf '1000\n' >"$TMP/portal-user"
 chmod 0600 "$TMP/portal-user"
+printf 'wg0\n' >"$TMP/run/intent"
 
 run_monitor() {
   unshare -Ur env \
@@ -94,6 +95,7 @@ run_monitor() {
     WIREGUARD_PORTAL_STAMP="$TMP/run/stamp" \
     WIREGUARD_MONITOR_LOCK="$TMP/run/action.lock" \
     WIREGUARD_RECONNECT_LOCK="$TMP/run/reconnect.lock" \
+    WIREGUARD_INTENT_STATE="$TMP/run/intent" \
     WIREGUARD_IW_BIN="$TMP/bin/iw" \
     WIREGUARD_LOGINCTL_BIN="$TMP/bin/loginctl" \
     WIREGUARD_SYS_CLASS_NET="$TMP/sys/class/net" \
@@ -111,6 +113,12 @@ fi
 run_monitor
 grep -Fxq 'uid=1000 inherited=1 args=auto-portal wg0' "$TMP/run/calls"
 [ "$(stat -c '%a' "$TMP/run/stamp")" = "600" ]
+
+# The explicit automatic entry point also respects the monitor's intent flag.
+rm -f "$TMP/run/intent"
+MOCK_BSSID=02:00:00:00:00:06 run_monitor || true
+test "$(wc -l <"$TMP/run/calls")" -eq 1
+printf 'wg0\n' >"$TMP/run/intent"
 
 # Same BSSID is rate-limited.
 run_monitor || true
@@ -163,4 +171,12 @@ test "$(wc -l <"$TMP/run/calls")" -eq 1
 
 grep -Fq 'exec 9>/run/wireguard-monitor.portal-scan.lock' "$REPO_DIR/wireguard-monitor"
 grep -Fq 'repair_if_needed "periodic Wi-Fi health check"' "$REPO_DIR/wireguard-monitor"
+# A login page on the default 204 endpoint is not proof of tunnel health.
+: >"$TMP/run/calls"
+rm -f "$TMP/run/stamp"
+MOCK_VPN_ONLINE=1 MOCK_CODE=200 WIREGUARD_CHECK_URL=http://example.test run_monitor || true
+test ! -s "$TMP/run/calls"
+MOCK_VPN_ONLINE=1 MOCK_CODE=200 run_monitor
+grep -Fxq 'uid=1000 inherited=1 args=auto-portal wg0' "$TMP/run/calls"
+
 printf 'automatic Wi-Fi captive portal detection tests: OK\n'
