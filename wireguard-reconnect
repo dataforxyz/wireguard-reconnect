@@ -53,6 +53,8 @@ if [ -r "$TAILSCALE_ENABLED_FILE" ]; then
     TAILSCALE_ENABLED="$(/usr/bin/head -n1 "$TAILSCALE_ENABLED_FILE" 2>/dev/null || true)"
 fi
 [ "$TAILSCALE_ENABLED" = "1" ] || TAILSCALE_ENABLED="0"
+TAILSCALE_TRANSPORT_FILE="/etc/wireguard-reconnect/tailscale-via-wireguard"
+TAILSCALE_TRANSPORT_STATE="/run/wireguard-reconnect.tailscale-transport"
 CHECK_URL="${WIREGUARD_CHECK_URL:-http://connectivitycheck.gstatic.com/generate_204}"
 CHECK_TIMEOUT="${WIREGUARD_CHECK_TIMEOUT:-4}"
 
@@ -121,12 +123,25 @@ if [ ! -f "$WG_CONF" ]; then
     exit 2
 fi
 case "$ACTION" in
-    up|down|reconnect|portal) ;;
+    up|down|reconnect|portal|tailscale-on|tailscale-off|tailscale-status) ;;
     *)
         echo "Unknown WireGuard action: $ACTION" >"$LOG_FILE"
         exit 2
         ;;
 esac
+
+tailscale_via_wireguard() {
+    [ "$(cat "$TAILSCALE_TRANSPORT_FILE" 2>/dev/null || true)" = 1 ]
+}
+
+if [ "$ACTION" = tailscale-status ]; then
+    if tailscale_via_wireguard; then
+        echo "Tailscale via WireGuard: on"
+    else
+        echo "Tailscale via WireGuard: off"
+    fi
+    exit 0
+fi
 
 # Serialize Waybar, boot, resume, and network-monitor requests so two wg-quick
 # operations can never rewrite policy routes/nftables at the same time. The
@@ -365,6 +380,86 @@ if [ "$ACTION" = "portal" ]; then
     exec "$PORTAL_HELPER" run "$IFACE" "$PORTAL_URL" "$caller_uid"
 fi
 
+# Priorities 1–3 precede Tailscale's Linux policy rules and wg-quick.
+# Preserve tailnet/MagicDNS routing, then route marked transport via WireGuard.
+tailscale_transport_rules() {
+    local operation="$1" table="$2" family prefix rc=0
+    for family in -4 -6; do
+        prefix=100.64.0.0/10
+        [ "$family" = -4 ] || prefix=fd7a:115c:a1e0::/48
+        /usr/bin/ip "$family" rule "$operation" pref 3 fwmark 0x80000/0xff0000 prohibit protocol 242 || rc=1
+        /usr/bin/ip "$family" rule "$operation" pref 2 fwmark 0x80000/0xff0000 lookup "$table" protocol 242 || rc=1
+        /usr/bin/ip "$family" rule "$operation" pref 1 to "$prefix" lookup 52 protocol 242 || rc=1
+    done
+    return "$rc"
+}
+
+remove_tailscale_transport() {
+    local table
+    table="$(cat "$TAILSCALE_TRANSPORT_STATE" 2>/dev/null)" || return 0
+    [[ "$table" =~ ^[0-9]+$ ]] || return 1
+    tailscale_transport_rules del "$table" 2>/dev/null || true
+    rm -f "$TAILSCALE_TRANSPORT_STATE"
+}
+
+enable_tailscale_transport() {
+    local mark table family rules current defaults has_default=0
+    mark="$(/usr/bin/wg show "$IFACE" fwmark)" || return 1
+    [[ "$mark" =~ ^0x[0-9a-fA-F]+$ ]] || return 1
+    table=$((mark))
+    (( (table & 0xff0000) != 0x80000 )) || return 1
+    # Accept the wg-quick full-tunnel table only if its defaults belong to us.
+    for family in -4 -6; do
+        defaults="$(/usr/bin/ip -o "$family" route show table "$table" exact default 2>/dev/null || true)"
+        [ -n "$defaults" ] || continue
+        awk -v iface="$IFACE" '
+            { for (i = 1; i < NF; i++) if ($i == "dev") {
+                found++; if ($(i+1) != iface) wrong=1
+            } }
+            END { exit (!found || wrong) }
+        ' <<<"$defaults" || return 1
+        has_default=1
+    done
+    [ "$has_default" = 1 ] || return 1
+    current="$(cat "$TAILSCALE_TRANSPORT_STATE" 2>/dev/null || true)"
+    if [ "$current" = "$table" ] &&
+        [ "$(/usr/bin/ip -4 rule show protocol 242 | grep -c '^[123]:')" = 3 ] &&
+        [ "$(/usr/bin/ip -6 rule show protocol 242 | grep -c '^[123]:')" = 3 ]; then
+        return 0
+    fi
+    remove_tailscale_transport || return 1
+    for family in -4 -6; do
+        rules="$(/usr/bin/ip "$family" rule show)" || return 1
+        if [[ "$rules" =~ (^|$'\n')[123]: ]]; then
+            echo "Tailscale routing requires free policy-rule priorities 1–3 ($family)." >&2
+            return 1
+        fi
+    done
+    printf '%s\n' "$table" >"$TAILSCALE_TRANSPORT_STATE" || return 1
+    if ! tailscale_transport_rules add "$table"; then
+        remove_tailscale_transport
+        return 1
+    fi
+}
+
+case "$ACTION" in
+    tailscale-on)
+        if ip link show "$IFACE" >/dev/null 2>&1 && ! enable_tailscale_transport; then
+            echo "Could not route Tailscale through the WireGuard full-tunnel table." >&2
+            exit 1
+        fi
+        if ! printf '1\n' >"$TAILSCALE_TRANSPORT_FILE"; then
+            tailscale_via_wireguard || remove_tailscale_transport
+            exit 1
+        fi
+        exit 0
+        ;;
+    tailscale-off)
+        rm -f "$TAILSCALE_TRANSPORT_FILE" && remove_tailscale_transport
+        exit $?
+        ;;
+esac
+
 remove_managed_tailscale_rules() {
     local pref
     if [ -r "$TAILSCALE_RULE_STATE" ]; then
@@ -442,6 +537,13 @@ case "$ACTION" in
         fi
         ;;
 esac
+
+transport_failed=0
+if [ "$ACTION" = down ]; then
+    remove_tailscale_transport || exit 1
+elif tailscale_via_wireguard && ! enable_tailscale_transport; then
+    transport_failed=1
+fi
 
 # Tailscale policy repair is explicit opt-in. Never delete pre-existing rules:
 # add only a tracked project-owned priority rule when no adequate earlier rule
@@ -538,6 +640,11 @@ if [ "$ACTION" != "down" ] && [ "$KILLSWITCH_ENABLED" = "1" ]; then
         critical "post-connect kill-switch verification failed; $IFACE was taken down and public traffic remains blocked"
         exit 1
     fi
+fi
+
+if [ "$transport_failed" = 1 ]; then
+    critical "could not apply Tailscale via WireGuard; check the full-tunnel table and policy-rule priorities"
+    exit 1
 fi
 
 clear_failure

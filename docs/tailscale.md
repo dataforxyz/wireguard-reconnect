@@ -3,6 +3,30 @@
 wireguard-reconnect separates Tailscale transport exceptions from optional
 policy-rule repair. It never starts or reconfigures Tailscale.
 
+## Route Tailscale through WireGuard
+
+After updating the installed helper, run these commands from the repository:
+
+```bash
+make tailscale-on
+make tailscale-status
+make tailscale-off
+```
+
+The setting defaults to off. Changes apply immediately when WireGuard is
+connected, and the saved choice applies on future connections. Connected
+WireGuard carries Tailscale's marked Linux transport, including relay and peer
+connections. Tailnet destinations and MagicDNS can still use Tailscale's own
+routing table. Disconnecting WireGuard removes the override until the next
+connection. Turning the setting off restores the existing routing behavior,
+including any separately configured policy-rule repair.
+
+The setting uses the default route installed by a standard full-tunnel
+`wg-quick` configuration and requires policy rule priorities 1–3 for each
+address family. If one family has no WireGuard route, marked traffic for that
+family is blocked while the override is active. Check the route with the marked
+`ip route get` commands below.
+
 ## Bypass scope
 
 There are two distinct behaviors:

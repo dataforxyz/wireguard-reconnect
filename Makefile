@@ -12,7 +12,7 @@ PORTAL_CONTAINER_SIMULATOR ?= ./tests/simulate-captive-portal-container.sh
 INTENT_STATE ?= /run/wireguard-reconnect.enabled
 KILLSWITCH_STATE ?= /run/wg-killswitch.enabled
 
-.PHONY: help status toggle connect disconnect reconnect reset portal portal-simulate portal-container-simulate logs diagnostics support-info test install uninstall
+.PHONY: help status toggle connect disconnect reconnect tailscale-on tailscale-off tailscale-status reset portal portal-simulate portal-container-simulate logs diagnostics support-info test install uninstall
 
 help:
 	@printf '%s\n' \
@@ -22,6 +22,9 @@ help:
 	  '  make disconnect   Explicit intentional disconnect' \
 	  '  make connect      Explicitly connect WireGuard' \
 	  '  make reconnect    Bounce and reconnect WireGuard' \
+	  '  make tailscale-on     Route Tailscale transport through WireGuard while connected' \
+	  '  make tailscale-off    Restore normal Tailscale routing' \
+	  '  make tailscale-status Show the saved Tailscale routing setting' \
 	  '  make reset        Emergency full bypass: disable VPN intent and leak protection' \
 	  '' \
 	  'Captive portal:' \
@@ -52,6 +55,9 @@ disconnect:
 
 reconnect:
 	@$(STATUS_SCRIPT) reconnect
+
+tailscale-on tailscale-off tailscale-status:
+	@$(PKEXEC) $(PRIVILEGED_HELPER) $@ $(INTERFACE)
 
 portal:
 	@$(PKEXEC) $(PRIVILEGED_HELPER) portal $(INTERFACE) "$(DOMAIN)"
