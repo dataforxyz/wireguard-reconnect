@@ -21,8 +21,15 @@ echo 0xca6c
 EOF
 cat >"$TMP/bin/tailscale" <<'EOF'
 #!/bin/bash
-# Model tailscaled still starting, before it has received any table-52 routes.
-exit 1
+case "${PROBE_PATH:-}" in
+  "") exit 1 ;;
+esac
+if [ "$1" = status ]; then
+  echo '{"BackendState":"Running","Peer":{"one":{"Online":true,"TailscaleIPs":["100.64.0.3"]}}}'
+  exit 0
+fi
+[ "$*" = "ping --until-direct=false --c=1 --timeout=3s 100.64.0.3" ] || exit 1
+ip -4 route get 9.9.9.9 mark 0x80000 | grep -q "dev $PROBE_PATH"
 EOF
 cat >"$TMP/bin/resolvectl" <<'EOF'
 #!/bin/bash
@@ -133,6 +140,21 @@ unshare -Urn bash -c '
     if ip "$family" rule show | grep -q "^[123]:"; then exit 1; fi
   done
   bash "$root/helper" tailscale-on wg0
+
+  # Only retain the override when the same peer responds through WireGuard.
+  PROBE_PATH=wg0 bash "$root/helper" tailscale-auto wg0
+  bash "$root/helper" tailscale-status wg0 | grep -q "auto (active: on)"
+  PROBE_PATH=wlan0 bash "$root/helper" auto-tailscale wg0
+  bash "$root/helper" tailscale-status wg0 | grep -q "auto (active: off)"
+  PROBE_PATH=neither bash "$root/helper" auto-tailscale wg0
+  ip -4 route get 9.9.9.9 mark 0x80000 | grep -q "dev wlan0"
+  PROBE_PATH=wg0 bash "$root/helper" up wg0
+  bash "$root/helper" tailscale-status wg0 | grep -q "auto (active: on)"
+  bash "$root/helper" auto-tailscale wg0
+  bash "$root/helper" tailscale-status wg0 | grep -q "auto (active: off)"
+  bash "$root/helper" tailscale-on wg0
+  PROBE_PATH=wlan0 bash "$root/helper" auto-tailscale wg0
+  ip -4 route get 9.9.9.9 mark 0x80000 | grep -q "dev wg0"
 
   # Intentional disconnect removes every rule owned by this integration.
   bash "$root/helper" down wg0

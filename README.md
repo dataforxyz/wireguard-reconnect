@@ -218,6 +218,8 @@ make reset        # EMERGENCY full bypass; disables leak protection
 
 ### Tailscale routing
 
+Choose **Automatically manage Tailscale routing** in the middle-click menu or
+run `make tailscale-auto` to test peer reachability on network changes.
 Use `make tailscale-on` to send Tailscale's transport through the connected
 WireGuard tunnel. Use `make tailscale-off` to restore normal routing and
 `make tailscale-status` to check the saved setting. The default is off.

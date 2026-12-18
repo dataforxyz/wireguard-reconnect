@@ -30,7 +30,7 @@ sed -n \
   grep -Eo '/usr/bin/[A-Za-z0-9._+-]+' | sort -u >"$required"
 while IFS= read -r path; do
   case "$path" in
-    /usr/bin/chromium|/usr/bin/brave|/usr/bin/google-chrome-stable|/usr/bin/tailscale)
+    /usr/bin/chromium|/usr/bin/brave|/usr/bin/google-chrome-stable|/usr/bin/tailscale|/usr/bin/jq)
       continue
       ;;
   esac

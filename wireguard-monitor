@@ -18,6 +18,8 @@ CHECK_TIMEOUT="${WIREGUARD_CHECK_TIMEOUT:-4}"
 INTENT_STATE="${WIREGUARD_INTENT_STATE:-/run/wireguard-reconnect.enabled}"
 KILLSWITCH_STATE="${WIREGUARD_KILLSWITCH_STATE:-/run/wg-killswitch.enabled}"
 RECONNECT_HELPER="${WIREGUARD_RECONNECT_HELPER:-/usr/local/bin/wireguard-reconnect}"
+TAILSCALE_TRANSPORT_FILE="${WIREGUARD_TAILSCALE_TRANSPORT_FILE:-/etc/wireguard-reconnect/tailscale-via-wireguard}"
+AUTO_TAILSCALE_STAMP="${WIREGUARD_AUTO_TAILSCALE_STAMP:-/run/wireguard-monitor.tailscale-network}"
 KILLSWITCH_HELPER="${WIREGUARD_KILLSWITCH_HELPER:-/usr/local/bin/wg-killswitch}"
 KILLSWITCH_ENABLED="${WIREGUARD_KILLSWITCH:-1}"
 FAILURE_STATE="${WIREGUARD_FAILURE_STATE:-/run/wireguard-reconnect.failure}"
@@ -73,6 +75,12 @@ physical_default_interface() {
         $0 !~ / dev (wg[0-9]*|tailscale[0-9]*|tun[0-9]*|tap[0-9]*)/ {
             for (i=1; i<=NF; i++) if ($i == "dev") { print $(i+1); exit }
         }
+    '
+}
+
+physical_default_route() {
+    ip -4 route show table main default 2>/dev/null | awk '
+        $0 !~ / dev (wg[0-9]*|tailscale[0-9]*|tun[0-9]*|tap[0-9]*)/ { print; exit }
     '
 }
 
@@ -165,6 +173,35 @@ maybe_auto_portal() (
     return 1
 )
 
+maybe_auto_tailscale() (
+    local reason="${1:-network event}" route physical fingerprint wifi
+    [ "$(cat "$TAILSCALE_TRANSPORT_FILE" 2>/dev/null || true)" = auto ] || return 0
+    route="$(physical_default_route)"
+    [ -n "$route" ] || return 0
+    sleep "$STABILIZE_DELAY"
+
+    # Coalesce bursts before making any external connectivity checks. Re-read
+    # the uplink after waiting for an earlier probe to finish.
+    exec 7>"${AUTO_TAILSCALE_STAMP}.lock"
+    flock -x 7 || return 1
+    [ ! -f "$PORTAL_STATE" ] || return 0
+    [ "$(cat "$TAILSCALE_TRANSPORT_FILE" 2>/dev/null || true)" = auto ] || return 0
+    [ "$(physical_default_route)" = "$route" ] || return 0
+    physical="$(physical_default_interface)"
+    [ -n "$physical" ] || return 0
+    wifi="$(wifi_fingerprint "$physical" 2>/dev/null || true)"
+    fingerprint="$route|$wifi"
+    [ "$(cat "$AUTO_TAILSCALE_STAMP" 2>/dev/null || true)" != "$fingerprint" ] || return 0
+    vpn_online || return 0
+
+    log "$reason: uplink stabilized; checking Tailscale routing mode"
+    if "$RECONNECT_HELPER" auto-tailscale "$IFACE"; then
+        (umask 077; printf '%s\n' "$fingerprint" >"$AUTO_TAILSCALE_STAMP")
+    else
+        log "$reason: automatic Tailscale routing check failed"
+    fi
+)
+
 repair_if_needed() {
     local reason="${1:-network event}" action
 
@@ -213,6 +250,7 @@ repair_if_needed() {
 
 trigger_repair() {
     local now reason="${1:-network event}"
+    maybe_auto_tailscale "$reason" &
     now="$(date +%s)"
     if (( now - LAST_TRIGGER < DEBOUNCE )); then
         # A link or address event can arrive before the new default route.
@@ -293,6 +331,10 @@ guard_watchdog() {
 
 if [ "${1:-}" = "--auto-portal-once" ]; then
     maybe_auto_portal "automatic portal test"
+    exit $?
+fi
+if [ "${1:-}" = "--auto-tailscale-once" ]; then
+    maybe_auto_tailscale "automatic Tailscale test"
     exit $?
 fi
 
