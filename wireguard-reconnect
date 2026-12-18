@@ -522,13 +522,20 @@ case "$ACTION" in
             tailscale_via_wireguard || remove_tailscale_transport
             exit 1
         fi
-        exit 0
         ;;
     tailscale-off)
-        rm -f "$TAILSCALE_TRANSPORT_FILE" && remove_tailscale_transport
-        exit $?
+        rm -f "$TAILSCALE_TRANSPORT_FILE" || exit 1
+        remove_tailscale_transport || exit 1
         ;;
 esac
+
+# Refresh the marked-socket verdict without arming a disconnected host.
+if [[ "$ACTION" = tailscale-on || "$ACTION" = tailscale-off ]]; then
+    if [ -f "$KILLSWITCH_STATE" ]; then
+        arm_and_verify_kill_switch || exit 1
+    fi
+    exit 0
+fi
 
 remove_managed_tailscale_rules() {
     local pref

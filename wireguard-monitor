@@ -62,12 +62,29 @@ underlay_online() {
 }
 
 vpn_online() {
-    local code
-    ip link show "$IFACE" >/dev/null 2>&1 || return 1
-    ip -4 route get "$CHECK_ROUTE_IP" 2>/dev/null | grep -q " dev ${IFACE}\\b" || return 1
+    local context="${1:-health check}" code rc
+    if ! ip link show "$IFACE" >/dev/null 2>&1; then
+        log "$context: routing check failed ($IFACE missing)"
+        return 1
+    fi
+    if ! ip -4 route get "$CHECK_ROUTE_IP" 2>/dev/null | grep -q " dev ${IFACE}\\b"; then
+        log "$context: routing check failed (expected $CHECK_ROUTE_IP via $IFACE)"
+        return 1
+    fi
     code="$(curl --interface "$IFACE" --silent --show-error --max-time "$CHECK_TIMEOUT" \
-        --output /dev/null --write-out '%{http_code}' "$CHECK_URL" 2>/dev/null || true)"
-    [ "$code" = "204" ] || { [ "$CHECK_URL" != "$DEFAULT_CHECK_URL" ] && [ "$code" = "200" ]; }
+        --output /dev/null --write-out '%{http_code}' "$CHECK_URL" 2>/dev/null)" || {
+        rc=$?
+        case "$rc" in
+            5|6) log "$context: DNS check failed (curl exit $rc)" ;;
+            *) log "$context: HTTP check failed (curl exit $rc)" ;;
+        esac
+        return 1
+    }
+    if [ "$code" = "204" ] || { [ "$CHECK_URL" != "$DEFAULT_CHECK_URL" ] && [ "$code" = "200" ]; }; then
+        return 0
+    fi
+    log "$context: HTTP check failed (status $code)"
+    return 1
 }
 
 physical_default_interface() {
@@ -157,7 +174,7 @@ maybe_auto_portal() (
     underlay_online || return 1
     # Recheck after owning both locks. A reconnect may have completed between
     # the watchdog's stale observation and this decision.
-    vpn_online && return 1
+    vpn_online "$reason before portal detection" && return 1
     physical="$(physical_default_interface)"
     [ -n "$physical" ] || return 1
     fingerprint="$(wifi_fingerprint "$physical")" || return 1
@@ -215,25 +232,35 @@ repair_if_needed() {
     underlay_online || return 0
 
     sleep "$STABILIZE_DELAY"
-    # Portal mode may have started during stabilization after the first check.
-    [ -f "$PORTAL_STATE" ] && return 0
-    underlay_online || return 0
-
-    if vpn_online; then
-        log "$reason: $IFACE is already online"
-        return 0
-    fi
-
-    if ip link show "$IFACE" >/dev/null 2>&1; then
+    # Keep the action lock across retries so overlapping events cannot
+    # shorten the grace period. A missing tunnel needs no confirmation.
+    local attempt
+    for attempt in 1 2 3; do
+        [ -f "$PORTAL_STATE" ] && return 0
+        vpn_intended_on || return 0
+        underlay_online || return 0
+        if vpn_online "$reason ($attempt/3)"; then
+            log "$reason: $IFACE is already online"
+            return 0
+        fi
+        if ! ip link show "$IFACE" >/dev/null 2>&1; then
+            action=up
+            break
+        fi
         action=reconnect
-    else
-        action=up
-    fi
+        if (( attempt < 3 )); then
+            sleep 3
+        fi
+    done
 
+    # The last HTTP probe can itself span a network transition.
+    [ -f "$PORTAL_STATE" ] && return 0
+    vpn_intended_on || return 0
+    underlay_online || return 0
     log "$reason: $IFACE is stale or missing; running $action"
     if "$RECONNECT_HELPER" "auto-$action" "$IFACE"; then
         sleep "$STABILIZE_DELAY"
-        if vpn_online; then
+        if vpn_online "$reason after $action"; then
             log "$reason: $IFACE $action completed and traffic is verified"
             return 0
         fi
@@ -321,7 +348,7 @@ guard_watchdog() {
             (
                 exec 9>/run/wireguard-monitor.portal-scan.lock
                 flock -n 9 || exit 0
-                if [ ! -f "$PORTAL_STATE" ] && vpn_intended_on && underlay_online && ! vpn_online; then
+                if [ ! -f "$PORTAL_STATE" ] && vpn_intended_on && underlay_online && ! vpn_online "periodic scan"; then
                     repair_if_needed "periodic Wi-Fi health check"
                 fi
             ) &

@@ -17,6 +17,11 @@ All notable public changes are documented here. The project follows
 
 ### Changed
 
+- Require three consecutive failures three seconds apart before the monitor
+  restarts an existing tunnel. Log routing, DNS and HTTP failures separately.
+- Block direct egress from Tailscale-marked sockets during routing changes
+  when Tailscale via WireGuard is enabled and the kill switch is active.
+
 - Check five independent sites for captive portals so a blocked or whitelisted
   detector no longer prevents login. Require HTTP 204 from the default
   WireGuard health check to avoid treating a login page as a working tunnel.

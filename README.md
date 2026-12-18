@@ -28,6 +28,12 @@ connection are independently selectable; see [Install](#install).
   real traffic through `wg0`, and reconnects only when stale.
 - **After Wi-Fi/AP/network changes:** reacts to netlink route/link/address events
   instead of waiting for the status widget’s polling threshold.
+- **Before restarting an existing tunnel:** the monitor requires three consecutive
+  failed checks, waiting three seconds between attempts. A successful check
+  cancels the restart. A missing intended tunnel can come up immediately after
+  stabilization. Each failure in `journalctl -t wireguard-monitor` identifies
+  routing, DNS (curl resolution errors), or HTTP (including timeouts and
+  unexpected status codes). A timeout alone does not identify the root cause.
 - **After an intentional disconnect:** leaves WireGuard off for the rest of that
   boot. The next system boot enables it again by default.
 - **With opt-in Tailscale integration:** preserves pre-existing table-52 rules
@@ -313,7 +319,7 @@ log rotation, probe privacy, and maintainability boundaries.
 When enabled, public IPv4 and IPv6 egress is rejected unless it uses `wg0`.
 Explicit host exceptions are limited to loopback, LAN/private destinations,
 DHCP, the configured WireGuard UDP endpoint, Tailscale's marked encrypted
-underlay, `tailscale0`, and local Docker/bridge interfaces. During captive-portal
+underlay when direct routing is enabled, `tailscale0`, and local Docker/bridge interfaces. During captive-portal
 mode, forwarded traffic from the root-created `wgportal0` veth is additionally
 limited to DNS and web ports; all other traffic from that namespace is rejected
 before the normal private/LAN forwarding exception. An intentional emergency

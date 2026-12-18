@@ -78,6 +78,10 @@ export WG_KILLSWITCH_ENDPOINT_STATE_FILE="$TMP/run/endpoint"
 export WG_KILLSWITCH_PERSISTENT_STATE_DIR="$TMP/state"
 export WG_KILLSWITCH_PORTAL_CANDIDATE_STATE_FILE="$TMP/run/portal-candidate"
 export WG_KILLSWITCH_LOG_FILE="$TMP/run/killswitch.log"
+# Isolate the saved routing preference from the host.
+sed "s|/etc/wireguard-reconnect/tailscale-via-wireguard|$TMP/transport|g" \
+  "$REPO_DIR/wg-killswitch" >"$TMP/guard"
+chmod +x "$TMP/guard"
 export GETENT_CALL_LOG="$TMP/run/getent-calls"
 
 cat >"$TMP/config/wg0.conf" <<'EOF'
@@ -229,17 +233,26 @@ fi
 test ! -s "$GETENT_CALL_LOG"
 unset GETENT_IPV4
 
+# The transport mark must take precedence over private destination exceptions.
+"$TMP/guard" enable wg0
+grep -Fq '0x00080000 accept' "$NFT_CAPTURE"
+echo 1 >"$TMP/transport"
+"$TMP/guard" enable wg0
+grep -Fq '0x00080000 drop' "$NFT_CAPTURE"
+grep -B20 'ip daddr @private4 accept' "$NFT_CAPTURE" | grep -Fq '0x00080000 drop'
+
 # A rejected full ruleset must fall back to a smaller emergency policy-drop
 # guard and still report failure so WireGuard is not brought up.
 "$REPO_DIR/wg-killswitch" disable
 sed -i 's/vpn\.invalid/203.0.113.10/' "$TMP/config/wg0.conf"
 export NFT_FAIL_FULL=1
-if "$REPO_DIR/wg-killswitch" enable wg0; then
+if "$TMP/guard" enable wg0; then
   echo "expected full-ruleset failure to propagate" >&2
   exit 1
 fi
 test -e "$NFT_ACTIVE"
 grep -q 'hook output.*policy drop' "$NFT_CAPTURE"
+grep -Fq '0x00080000 drop' "$NFT_CAPTURE"
 grep -q 'emergency block public non-WireGuard egress' "$NFT_CAPTURE"
 "$REPO_DIR/wg-killswitch" status-portal >/dev/null
 

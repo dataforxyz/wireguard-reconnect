@@ -13,6 +13,10 @@ The suite covers:
 - nftables policy-drop generation, emergency fallback, endpoint provenance,
   deletion/query failures, and rollback timers;
 - boot autostart idempotency and separation of monitor repair from boot connection intent;
+- simulated Wi-Fi and resume events, consecutive monitor failures, recovery
+  before the third check, and cancellation during portal or uplink changes;
+- marked IPv4 and IPv6 UDP traffic with Tailscale transport rules removed
+  while the nftables kill switch is active;
 - Tailscale startup routing with an unavailable daemon and delayed tailnet
   routes, using real kernel policy routing in a disposable network namespace;
 - status-widget recovery/cancellation and middle-click safety;
@@ -30,6 +34,7 @@ The suite covers:
 Kernel and container integration checks are available separately:
 
 ```bash
+./tests/test-monitor-wg-outage-netns.sh
 ./tests/test-portal-netns.sh
 ./tests/test-installer-netns.sh
 make portal-simulate
