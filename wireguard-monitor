@@ -219,6 +219,24 @@ maybe_auto_tailscale() (
     fi
 )
 
+# A daemon restart can remove transport rules without affecting public HTTP.
+# Let the serialized helper recheck the current mode before changing anything.
+repair_transport() {
+    local mode family
+    mode="$(cat "$TAILSCALE_TRANSPORT_FILE" 2>/dev/null || true)"
+    if [ "$mode" != 1 ]; then
+        [ "$mode" = auto ] && [ -s /run/wireguard-reconnect.tailscale-transport ] || return 0
+    fi
+    [ ! -f "$PORTAL_STATE" ] && ip link show "$IFACE" >/dev/null 2>&1 || return 0
+    for family in -4 -6; do
+        if [ "$(ip "$family" rule show protocol 242 | grep -c '^[123]:')" != 3 ] ||
+           ip "$family" rule show | grep -q '^0:.*not from all fwmark .* lookup '; then
+            "$RECONNECT_HELPER" repair-tailscale "$IFACE" || log "Tailscale routing repair failed"
+            return 0
+        fi
+    done
+}
+
 repair_if_needed() {
     local reason="${1:-network event}" action
 
@@ -234,6 +252,7 @@ repair_if_needed() {
     sleep "$STABILIZE_DELAY"
     # Keep the action lock across retries so overlapping events cannot
     # shorten the grace period. A missing tunnel needs no confirmation.
+    repair_transport
     local attempt
     for attempt in 1 2 3; do
         [ -f "$PORTAL_STATE" ] && return 0
@@ -348,6 +367,7 @@ guard_watchdog() {
             (
                 exec 9>/run/wireguard-monitor.portal-scan.lock
                 flock -n 9 || exit 0
+                repair_transport
                 if [ ! -f "$PORTAL_STATE" ] && vpn_intended_on && underlay_online && ! vpn_online "periodic scan"; then
                     repair_if_needed "periodic Wi-Fi health check"
                 fi
@@ -377,6 +397,9 @@ trap '[ -z "$WATCHDOG_PID" ] || kill "$WATCHDOG_PID" 2>/dev/null || true' EXIT I
 
 ip monitor route link address | while IFS= read -r line; do
     case "$line" in
+        *"tailscale0:"*"UP"*)
+            repair_transport &
+            ;;
         *" dev wg"*|*"wg0:"*|*"tailscale"*|*"docker"*|*"veth"*|*"br-"*|*"virbr"*)
             continue
             ;;

@@ -88,7 +88,7 @@ case "$ACTION" in
 esac
 AUTOMATIC_ACTION=0
 case "$ACTION" in
-    auto-tailscale) AUTOMATIC_ACTION=1 ;;
+    auto-tailscale|repair-tailscale) AUTOMATIC_ACTION=1 ;;
     auto-up) ACTION=up; AUTOMATIC_ACTION=1 ;;
     auto-reconnect) ACTION=reconnect; AUTOMATIC_ACTION=1 ;;
     auto-portal) ACTION=portal; AUTOMATIC_ACTION=1 ;;
@@ -125,7 +125,7 @@ if [ ! -f "$WG_CONF" ]; then
     exit 2
 fi
 case "$ACTION" in
-    up|down|reconnect|portal|auto-tailscale|tailscale-auto|tailscale-on|tailscale-off|tailscale-status) ;;
+    up|down|reconnect|portal|repair-tailscale|auto-tailscale|tailscale-auto|tailscale-on|tailscale-off|tailscale-status) ;;
     *)
         echo "Unknown WireGuard action: $ACTION" >"$LOG_FILE"
         exit 2
@@ -303,6 +303,10 @@ bootstrap_config_for_up() {
 
 wg_quick_up() {
     local conf
+    # wg-quick allocates priorities below the first non-local rule. Leaving
+    # our priority 1 rule installed can force both new rules to priority 0.
+    remove_tailscale_transport || return 1
+    remove_managed_tailscale_rules
     conf="$(bootstrap_config_for_up)"
     /usr/bin/wg-quick up "$conf"
 }
@@ -413,6 +417,24 @@ remove_tailscale_transport() {
     rm -f "$TAILSCALE_TRANSPORT_STATE"
 }
 
+# Older reconnects can leave the wg-quick pair ahead of all policy rules.
+# Match only the exact pair for this verified WireGuard table. Install the
+# replacements first, leaving local delivery and unrelated rules untouched.
+repair_wg_priority() {
+    local family="$1" mark="$2" table="$3" rules
+    rules="$(/usr/bin/ip "$family" rule show)" || return 1
+    grep -Eq "^0:[[:space:]]+not from all fwmark $mark lookup ${table}[[:space:]]*$" <<<"$rules" || return 0
+    grep -Eq '^0:[[:space:]]+from all lookup main suppress_prefixlength 0[[:space:]]*$' <<<"$rules" || return 1
+    if grep -Eq '^(10|11):' <<<"$rules"; then return 1; fi
+    /usr/bin/ip "$family" rule add pref 10 lookup main suppress_prefixlength 0 || return 1
+    if ! /usr/bin/ip "$family" rule add pref 11 not fwmark "$mark" lookup "$table"; then
+        /usr/bin/ip "$family" rule del pref 10 lookup main suppress_prefixlength 0
+        return 1
+    fi
+    /usr/bin/ip "$family" rule del pref 0 not fwmark "$mark" lookup "$table" || return 1
+    /usr/bin/ip "$family" rule del pref 0 lookup main suppress_prefixlength 0 || return 1
+}
+
 enable_tailscale_transport() {
     local mark table family rules current defaults has_default=0
     mark="$(/usr/bin/wg show "$IFACE" fwmark)" || return 1
@@ -429,6 +451,7 @@ enable_tailscale_transport() {
             } }
             END { exit (!found || wrong) }
         ' <<<"$defaults" || return 1
+        repair_wg_priority "$family" "$mark" "$table" || return 1
         has_default=1
     done
     [ "$has_default" = 1 ] || return 1
@@ -499,6 +522,13 @@ evaluate_tailscale() {
 }
 
 case "$ACTION" in
+    repair-tailscale)
+        ip link show "$IFACE" >/dev/null 2>&1 || exit 0
+        if tailscale_via_wireguard || { tailscale_auto && [ -s "$TAILSCALE_TRANSPORT_STATE" ]; }; then
+            enable_tailscale_transport || exit 1
+        fi
+        exit 0
+        ;;
     tailscale-auto|auto-tailscale)
         if [ "$ACTION" = tailscale-auto ]; then
             if [ ! -x /usr/bin/tailscale ] || [ ! -x /usr/bin/jq ]; then
@@ -510,6 +540,10 @@ case "$ACTION" in
         fi
         # A manual selection may have superseded a queued monitor event.
         tailscale_auto || exit 0
+        # Release the manual-on guard before probing the normal path.
+        if [ -f "$KILLSWITCH_STATE" ]; then
+            arm_and_verify_kill_switch || exit 1
+        fi
         evaluate_tailscale
         exit $?
         ;;

@@ -189,6 +189,22 @@ unshare -Urn bash -c '
   PROBE_PATH=wlan0 bash "$root/helper" auto-tailscale wg0
   ip -4 route get 9.9.9.9 mark 0x80000 | grep -q "dev wg0"
 
+  # Reproduce the Surface ordering after wg-quick allocates priority zero.
+  for family in -4 -6; do
+    ip "$family" rule add pref 0 not fwmark 0xca6c lookup 51820
+    ip "$family" rule add pref 0 lookup main suppress_prefixlength 0
+  done
+  ip -4 route get 100.64.0.3 | grep -q "dev wg0"
+  ip -4 rule del pref 1 protocol 242
+  bash "$root/helper" repair-tailscale wg0
+  ip -4 route get 100.64.0.3 | grep -q "dev tailscale0"
+  ip -6 route get fd7a:115c:a1e0::3 | grep -q "dev tailscale0"
+  for family in -4 -6; do
+    ip "$family" rule show | grep -q "^0:.*lookup local"
+    ip "$family" rule del pref 10 lookup main suppress_prefixlength 0
+    ip "$family" rule del pref 11 not fwmark 0xca6c lookup 51820
+  done
+
   # Intentional disconnect removes every rule owned by this integration.
   bash "$root/helper" down wg0
   test ! -e "$state"
