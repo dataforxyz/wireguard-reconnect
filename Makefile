@@ -150,6 +150,7 @@ test:
 	@./tests/test-autostart.sh
 	@./tests/test-monitor-intent.sh
 	@./tests/test-auto-tailscale.sh
+	@./tests/test-monitor-retries.sh
 	@./tests/test-tailscale-netns.sh
 	@./tests/test-status.sh
 	@./tests/test-make-controls.sh

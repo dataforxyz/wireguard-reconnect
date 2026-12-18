@@ -50,14 +50,12 @@ See `journalctl -t wireguard-reconnect` for the reason.
 
 There are two distinct behaviors:
 
-1. **Transport exceptions are always present in the kill switch.** Traffic that
-   already leaves through `tailscale0`, and Tailscale's encrypted underlay
-   sockets carrying its Linux packet mark, are allowed so `tailscaled` can keep
-   peer tunnels alive while ordinary public traffic remains blocked. The
-   tailnet IPv4 range `100.64.0.0/10` and IPv6 range
-   `fd7a:115c:a1e0::/48` are also documented private/tailnet destination
-   exceptions. These exceptions do not start Tailscale or change its
-   preferences.
+1. **The kill switch follows the saved transport setting.** By default,
+   Tailscale's marked sockets can use the physical uplink. With
+   `make tailscale-on`, both normal and emergency guards drop marked traffic
+   headed for the physical uplink, even while a reconnect rebuilds routing
+   rules. Loopback, WireGuard and `tailscale0` remain available. Unmarked
+   traffic retains the usual LAN and tailnet destination exceptions.
 2. **Policy-rule repair is explicit opt-in.** With
    `ENABLE_TAILSCALE_INTEGRATION=1`, the installer records the choice and the
    reconnect helper installs the rules even while `tailscaled` is starting,

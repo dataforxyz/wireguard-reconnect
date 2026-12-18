@@ -12,7 +12,25 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/root/etc/wireguard" "$TMP/root/run" "$TMP/bin"
-touch "$TMP/root/etc/wireguard/wg0.conf"
+echo "Endpoint = 203.0.113.10:51820" >"$TMP/root/etc/wireguard/wg0.conf"
+mkdir -p "$TMP/root/usr/local/bin"
+sed -e "s|/etc/|$TMP/root/etc/|g" -e "s|/run/|$TMP/root/run/|g" \
+    -e "s|/var/lib/|$TMP/root/var/lib/|g" "$REPO_DIR/wg-killswitch" >"$TMP/root/usr/local/bin/wg-killswitch"
+chmod +x "$TMP/root/usr/local/bin/wg-killswitch"
+cat >"$TMP/send.py" <<'PYTHON'
+import socket
+import sys
+
+for family, host in [(socket.AF_INET, "9.9.9.9"), (socket.AF_INET6, "2001:4860:4860::8888")]:
+    with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x80000)
+        try:
+            sock.sendto(b"test", (host, 443))
+        except PermissionError:
+            assert sys.argv[1] == "blocked"
+        else:
+            assert sys.argv[1] == "allowed"
+PYTHON
 mkdir -p "$TMP/root/etc/wireguard-reconnect"
 cat >"$TMP/bin/wg" <<'EOF'
 #!/bin/bash
@@ -117,6 +135,10 @@ unshare -Urn bash -c '
   ip -4 rule add pref 1 lookup main
   if bash "$root/helper" tailscale-on wg0 2>/dev/null; then exit 1; fi
   ip -4 rule del pref 1 lookup main
+  guard="$root/root/usr/local/bin/wg-killswitch"
+  "$guard" enable wg0
+  python3 "$root/send.py" allowed
+  export WIREGUARD_KILLSWITCH=1
   bash "$root/helper" tailscale-on wg0
   ip -6 rule del pref 2 fwmark 0x80000/0xff0000 lookup 51820 protocol 242
   bash "$root/helper" tailscale-on wg0
@@ -132,7 +154,18 @@ unshare -Urn bash -c '
   ip -6 route del default dev wg0 table 51820
   if ip -6 route get 2001:4860:4860::8888 mark 0x80000 2>/dev/null; then exit 1; fi
   ip -6 route add default dev wg0 table 51820
+  # Even if both transport rules disappear, the guard must prevent
+  # marked UDP escaping on the otherwise usable physical default route.
+  python3 "$root/send.py" allowed
+  for family in -4 -6; do
+    ip "$family" rule del pref 2 protocol 242
+    ip "$family" rule del pref 3 protocol 242
+  done
+  python3 "$root/send.py" blocked
   bash "$root/helper" tailscale-off wg0
+  python3 "$root/send.py" allowed
+  "$guard" disable
+  export WIREGUARD_KILLSWITCH=0
   for family in -4 -6; do
     public=9.9.9.9
     [ "$family" = -4 ] || public=2001:4860:4860::8888
