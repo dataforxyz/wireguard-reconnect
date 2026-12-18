@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Install the system backend from this checkout after an explicit confirmation.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ -x "$HOME/.local/bin/wireguard-status" && -x /usr/local/bin/wireguard-reconnect ]]; then
+  echo "WireGuard Reconnect's system backend is already installed."
+  exit 0
+fi
+
+command -v gum >/dev/null 2>&1 || {
+  echo "Install gum to use this setup action, or run sudo $ROOT/install.sh from a terminal." >&2
+  exit 1
+}
+
+echo "The WireGuard Reconnect plugin needs its system backend."
+echo "This installs system services and requires administrator access."
+echo "Adding the plugin alone does not change networking. Setup uses the saved feature choices, or enables the default policy on a first install."
+echo "By default, installation enables the firewall kill switch and connects WireGuard."
+echo "Saved installer settings may change those defaults."
+gum confirm "Install the WireGuard Reconnect system backend?" || exit 130
+exec sudo "$ROOT/install.sh"

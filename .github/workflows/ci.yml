@@ -18,17 +18,19 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck nftables iproute2 wireguard-tools iw curl python3 util-linux uidmap
+          sudo apt-get install -y shellcheck jq nftables iproute2 wireguard-tools iw curl python3 util-linux uidmap
       - name: Bash syntax
         run: |
-          bash -n install.sh uninstall.sh wg-killswitch wireguard-autostart \
+          for script in install.sh uninstall.sh wg-killswitch wireguard-autostart \
             wireguard-monitor wireguard-portal wireguard-reconnect \
-            wireguard-reconnect-sleep wireguard-status tests/*.sh
+            wireguard-reconnect-sleep wireguard-status bin/plugin-* tests/*.sh; do
+            bash -n "$script"
+          done
       - name: ShellCheck
         run: |
           shellcheck install.sh uninstall.sh wg-killswitch wireguard-autostart \
             wireguard-monitor wireguard-portal wireguard-reconnect \
-            wireguard-reconnect-sleep wireguard-status tests/*.sh
+            wireguard-reconnect-sleep wireguard-status bin/plugin-* tests/*.sh
       - name: Regression suite
         run: make test
       - name: Require kernel namespace integration tests

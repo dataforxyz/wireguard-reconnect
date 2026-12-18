@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "dataforxyz.wireguard-reconnect",
+  "name": "WireGuard Reconnect",
+  "version": "1.3.0-beta.1",
+  "author": "dataforxyz",
+  "homepage": "https://github.com/dataforxyz/wireguard-reconnect",
+  "license": "GPL-3.0-or-later",
+  "description": "Monitor WireGuard traffic and control protected reconnects from your Omarchy bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "plugin/BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "WireGuard Reconnect",
+    "defaultSection": "tray",
+    "allowMultiple": false
+  }
+}

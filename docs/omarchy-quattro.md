@@ -22,18 +22,17 @@ This desktop port does not change routes, keys, kill-switch rules, or Tailscale
 settings. Tailscale integration remains an explicit installer option; it does
 not log in or run `tailscale up`. See [Tailscale integration](tailscale.md).
 
-## Status icon
+## Native Omarchy plugin
 
-The installer supplies `wireguard-status` in the user’s executable path. It does
-not install a Quattro bar plugin or edit `~/.config/omarchy/shell.json`. A desktop
-widget that understands the helper’s JSON output is required separately.
+Install and enable the tray widget from your regular user account:
 
-The migrated workstation’s custom QML status widget is configured to:
+```bash
+omarchy plugin add https://github.com/dataforxyz/wireguard-reconnect.git --enable
+```
 
-- poll `env WIREGUARD_AUTORECONNECT=0 WIREGUARD_CLICK_MENU=1 wireguard-status` every ten seconds;
-- open `wireguard-status menu` on middle-click for connection, recovery, and Tailscale routing controls;
-- leave left- and right-click unbound;
-- display the JSON `text`, `tooltip`, and `class` returned by the helper.
+Omarchy manages the widget and its placement. Adding the plugin only installs
+QML and scripts under the plugin checkout. It does not install system services,
+connect a tunnel, or alter firewall rules.
 
 The menu closes as soon as you choose an action. You can reopen it while
 a reconnect is running. The privileged helper still serializes changes, and
@@ -41,17 +40,49 @@ notifications report the result. If the Tailscale status lookup times out,
 WireGuard controls remain available. During an isolated captive portal login,
 the controls stay locked until the session ends.
 
-Disabling automatic reconnect on this poll does not disable the monitor service.
-The existing monitor handles network recovery; merely redrawing the bar does not
-request a privileged reconnect. The widget module and its shell configuration
-are tracked separately in the owner’s private `omarchy-desktop-config` repository.
-They are not bundled with this public tool.
+Left-click opens the status panel, which displays connection status, the
+kill-switch intent marker, interface traffic counters, an estimated interface
+age, and available recovery controls. The marker reports the runtime intent
+file used by this tool. It does not independently inspect nftables. Interface
+age is approximated from the sysfs directory modification time because Linux
+sysfs does not expose interface creation time. Traffic totals come from local
+network interface counters and reset when the interface is recreated. The
+plugin uses `jq` for its local status and counter output, which is included with
+Omarchy. Status polling is passive. The panel can refresh counters while it is open. Actions
+continue to use the existing privileged helper and fixed action list.
 
-Green indicates verified protected connectivity. An intended-on but missing or
-stale tunnel shows recovery choices; an intentional disconnect remains off for
-that boot. A portal transaction has its own status and does not trigger another
-toggle. CLI equivalents remain available through `make status`, `make toggle`,
-`make reconnect`, and the other documented controls.
+When the system backend is missing, choose **Set up** in the panel or
+middle-click. The setup asks before invoking the system installer and requires `gum` plus
+`sudo`. The first install defaults enable the kill switch, boot connection, automatic reconnect,
+and captive-portal features, and connect WireGuard immediately. Existing saved
+settings are preserved during upgrades. Read the [installer guide](installer.md)
+before setup, especially if a failed connection could interrupt your network.
+
+### Update and remove
+
+```bash
+omarchy plugin update dataforxyz.wireguard-reconnect
+cd ~/.config/omarchy/plugins/dataforxyz.wireguard-reconnect
+sudo ./install.sh
+```
+
+The first command updates the widget checkout. The last two commands update
+the root-owned helpers and services. The installer retains
+previously saved feature choices. Omarchy plugin disable/remove affects only
+the widget. To remove the system integration too, run `make uninstall` from the
+checkout before removing the plugin. The uninstall disconnects the tunnel and
+removes the kill switch. It leaves `/etc/wireguard` and installer backups in
+place. See [rollback details](installer.md).
+
+To hide or restore the icon, use `omarchy plugin disable dataforxyz.wireguard-reconnect`
+or `omarchy plugin enable dataforxyz.wireguard-reconnect`. To delete the checkout,
+run `omarchy plugin remove dataforxyz.wireguard-reconnect`.
+
+### Migrating from the private status widget
+
+Verify the native plugin first. Then remove the `custom.wireguard` item from
+your bar configuration and any dotfiles that generate it. Other widgets can
+continue to use the shared `StatusWidget.qml` module.
 
 ### Optional legacy Waybar integration
 
