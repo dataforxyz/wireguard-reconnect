@@ -66,8 +66,12 @@ There are two distinct behaviors:
    uplink, and destination rules send tailnet traffic to table 52. Ordinary
    public traffic and general DNS remain on WireGuard. Empty table-52 lookups
    fall through to the existing routing policy; routes received after login
-   become usable without another WireGuard reconnect. Existing policy rules
-   are never deleted or rewritten.
+   become usable without another WireGuard reconnect. The helper preserves unrelated rules. If an older reconnect put the
+   matching WireGuard full-tunnel and main-table suppression rules at
+   priority zero, it moves that pair to free priorities 10 and 11. Before
+   bringing the tunnel back up, it removes its own tracked rules so
+   `wg-quick` can allocate priorities normally. The monitor checks for lost
+   transport rules on Tailscale link-up and during network health checks.
 
 Enable or disable policy-rule repair by re-running the transactional installer.
 After the first explicit opt-in, later upgrades retain the recorded value when
