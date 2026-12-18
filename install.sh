@@ -72,6 +72,7 @@ TAILSCALE_ENABLED="${ENABLE_TAILSCALE_INTEGRATION:-$(persisted_option_default /e
 KILLSWITCH_ENABLED="${ENABLE_KILLSWITCH:-$(persisted_option_default /etc/wireguard-reconnect/killswitch-enabled 1)}"
 AUTOMATIC_RECONNECT_ENABLED="${ENABLE_AUTOMATIC_RECONNECT:-$(persisted_option_default /etc/wireguard-reconnect/automatic-reconnect-enabled 1)}"
 AUTOSTART_ENABLED="${ENABLE_AUTOSTART:-$(persisted_option_default /etc/wireguard-reconnect/autostart-enabled 1)}"
+CLOCK_SYNC="${WAIT_FOR_CLOCK_SYNC:-$(persisted_option_default /etc/wireguard-reconnect/wait-for-clock-sync 0)}"
 CAPTIVE_PORTAL_ENABLED="${ENABLE_CAPTIVE_PORTAL:-$(persisted_option_default /etc/wireguard-reconnect/captive-portal-enabled 1)}"
 AUTO_PORTAL_ENABLED="${ENABLE_AUTO_PORTAL:-$(persisted_option_default /etc/wireguard-reconnect/auto-portal-enabled 1)}"
 CONNECT_ON_INSTALL_ENABLED="${CONNECT_ON_INSTALL:-$(persisted_option_default /etc/wireguard-reconnect/connect-on-install 1)}"
@@ -86,6 +87,21 @@ validate_boolean_option ENABLE_TAILSCALE_INTEGRATION "$TAILSCALE_ENABLED"
 validate_boolean_option ENABLE_KILLSWITCH "$KILLSWITCH_ENABLED"
 validate_boolean_option ENABLE_AUTOMATIC_RECONNECT "$AUTOMATIC_RECONNECT_ENABLED"
 validate_boolean_option ENABLE_AUTOSTART "$AUTOSTART_ENABLED"
+validate_boolean_option WAIT_FOR_CLOCK_SYNC "$CLOCK_SYNC"
+if [ "$CLOCK_SYNC" = 1 ]; then
+    if [ "$KILLSWITCH_ENABLED" = 1 ]; then
+        echo "WAIT_FOR_CLOCK_SYNC requires ENABLE_KILLSWITCH=0 because the boot guard blocks NTP." >&2
+        exit 1
+    fi
+    if [ "$CONNECT_ON_INSTALL_ENABLED" = 1 ] && [ ! -e /run/systemd/timesync/synchronized ]; then
+        echo "Wait for clock synchronization or set CONNECT_ON_INSTALL=0." >&2
+        exit 1
+    fi
+    if ! systemctl is-enabled --quiet systemd-timesyncd.service; then
+        echo "WAIT_FOR_CLOCK_SYNC requires enabled systemd-timesyncd." >&2
+        exit 1
+    fi
+fi
 validate_boolean_option ENABLE_CAPTIVE_PORTAL "$CAPTIVE_PORTAL_ENABLED"
 validate_boolean_option ENABLE_AUTO_PORTAL "$AUTO_PORTAL_ENABLED"
 validate_boolean_option CONNECT_ON_INSTALL "$CONNECT_ON_INSTALL_ENABLED"
@@ -267,7 +283,7 @@ write_root_configuration() {
     printf '%s\n' "$INTERFACE" >/etc/wireguard-reconnect/interface
     local option_file
     for option_file in killswitch-enabled automatic-reconnect-enabled autostart-enabled \
-        captive-portal-enabled auto-portal-enabled connect-on-install tailscale-enabled; do
+        wait-for-clock-sync captive-portal-enabled auto-portal-enabled connect-on-install tailscale-enabled; do
         install -m 0600 /dev/null "/etc/wireguard-reconnect/$option_file"
     done
     printf '%s\n' "$KILLSWITCH_ENABLED" >/etc/wireguard-reconnect/killswitch-enabled
@@ -281,6 +297,8 @@ write_root_configuration() {
     printf 'WIREGUARD_INTERFACE=%s\nWIREGUARD_TAILSCALE_ENABLED=%s\nWIREGUARD_KILLSWITCH=%s\nWIREGUARD_AUTO_PORTAL=%s\nWIREGUARD_AUTOSTART_RETRY=%s\n' \
         "$INTERFACE" "$TAILSCALE_ENABLED" "$KILLSWITCH_ENABLED" "$AUTO_PORTAL_ENABLED" \
         "$AUTOSTART_RETRY" >/etc/wireguard-reconnect/environment
+    printf '%s\n' "$CLOCK_SYNC" >/etc/wireguard-reconnect/wait-for-clock-sync
+    printf 'WIREGUARD_WAIT_FOR_CLOCK_SYNC=%s\n' "$CLOCK_SYNC" >>/etc/wireguard-reconnect/environment
     rm -f /etc/wireguard-reconnect/tailscale-operator
     if [ "$AUTO_PORTAL_ENABLED" != "1" ]; then
         rm -f /run/wireguard-portal.autodetect
@@ -487,6 +505,7 @@ managed_paths=(
     /etc/wireguard-reconnect/killswitch-enabled
     /etc/wireguard-reconnect/automatic-reconnect-enabled
     /etc/wireguard-reconnect/autostart-enabled
+    /etc/wireguard-reconnect/wait-for-clock-sync
     /etc/wireguard-reconnect/captive-portal-enabled
     /etc/wireguard-reconnect/auto-portal-enabled
     /etc/wireguard-reconnect/connect-on-install

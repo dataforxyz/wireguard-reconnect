@@ -63,6 +63,7 @@ EOF
 chmod +x "$TMP/bin/"*
 
 export PATH="$TMP/bin:/usr/bin:/bin"
+export WIREGUARD_PORTAL_ENABLED_FILE="$TMP/run/captive-portal-enabled"
 export STATUS_CALL_LOG="$TMP/run/calls"
 export STATUS_MENU_LOG="$TMP/run/menu"
 export WIREGUARD_RECONNECT_HELPER="$TMP/bin/helper"

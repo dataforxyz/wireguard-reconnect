@@ -170,3 +170,13 @@ network managers. The shipped units still name the older network services in
 `After=`; the guide documents additional NetworkManager ordering used by the
 migrated workstation. Desktop migration and privileged network installation
 are separate operations.
+
+## Clock synchronization
+
+If your hardware clock starts ahead of UTC, set `WAIT_FOR_CLOCK_SYNC=1`
+during installation to delay boot connections until systemd-timesyncd first
+synchronizes. This requires enabled systemd-timesyncd and
+`ENABLE_KILLSWITCH=0` because the boot guard blocks NTP. With the guard
+disabled, traffic can leave outside the tunnel while you wait. Systemd retries
+every 15 seconds indefinitely if time servers are unreachable. Manual
+connections bypass this check.
