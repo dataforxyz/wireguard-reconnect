@@ -1,0 +1,22 @@
+{
+  "status.connected": "WireGuard connected. Middle-click for controls.",
+  "status.stale": "WireGuard needs recovery. Middle-click for controls.",
+  "status.disconnected": "WireGuard disconnected. Middle-click for controls.",
+  "status.portal": "Captive portal recovery is active. Controls are temporarily locked.",
+  "status.unknown": "WireGuard status is unknown. Middle-click for controls.",
+  "status.unavailable": "WireGuard status is unavailable. Middle-click to set it up.",
+  "popup.title": "WireGuard",
+  "popup.interface": "WireGuard  ·  %1",
+  "popup.download": "Download",
+  "popup.upload": "Upload",
+  "popup.total": "total",
+  "popup.killSwitch": "Kill switch",
+  "popup.armed": "armed",
+  "popup.off": "off",
+  "popup.uptimeHours": "Interface age ≈ %1h %2m",
+  "popup.uptimeMinutes": "Interface age ≈ %1m",
+  "popup.uptimeUnknown": "Age unavailable",
+  "popup.controls": "Open WireGuard controls",
+  "popup.setup": "Set up",
+  "popup.install": "Install the system helpers to monitor and control WireGuard. You can review the changes before confirming."
+}

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ ! -x /usr/local/bin/wireguard-reconnect || ! -x "$HOME/.local/bin/wireguard-status" ]]; then
+    # Only an explicit click may open a terminal. The launcher evaluates its
+    # argument as a Bash command, so quote the checkout path for that shell.
+    [[ ${1:-} == menu ]] || exit 127
+    exec omarchy-launch-floating-terminal-with-presentation "$(printf '%q' "$root/bin/plugin-setup")"
+fi
+
+# Use the plugin's matching status reader, even before a system upgrade.
+case "${1:-}" in
+    "") exec "$root/wireguard-status" plugin ;;
+    stats|menu) exec env PLUGIN_MODE=1 "$root/wireguard-status" "$1" ;;
+    *) exit 2 ;;
+esac

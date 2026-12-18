@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# WireGuard status script for Waybar
+# WireGuard status and controls for Omarchy and Waybar
 #
 # The icon is green only when traffic actually works through WireGuard.  An
 # interface that exists but cannot pass a connectivity check is shown as stale,
@@ -60,6 +60,11 @@ active_interface() {
     if ip link show "$INTERFACE" &>/dev/null; then
         printf '%s\n' "$INTERFACE"
         return 0
+    fi
+
+    # Plugin counters and controls belong to the configured interface only.
+    if [ "${PLUGIN_MODE:-0}" = 1 ]; then
+        return 1
     fi
 
     # If WireGuard was started manually under another interface name, still
@@ -162,6 +167,7 @@ poll_gap_detected() {
 }
 
 reset_stale_count() {
+    [ "$AUTORECONNECT" = "1" ] || return 0
     rm -f "$(stale_count_file)" 2>/dev/null || true
 }
 
@@ -496,6 +502,14 @@ auto_reconnect() {
     exit $?
 }
 
+emit_status() {
+    if [ "${PLUGIN_MODE:-0}" = 1 ]; then
+        plugin_stats "$1" "$2"
+    else
+        printf '{"text": "󰖂", "class": "%s", "tooltip": "%s"}\n' "$1" "$2"
+    fi
+}
+
 status() {
     local iface tooltip gap guard_hint auto_hint recovery_hint connected_hint disconnected_hint
     if kill_switch_intended_on; then
@@ -503,7 +517,9 @@ status() {
     else
         guard_hint="Kill switch is not armed"
     fi
-    if [ "$AUTORECONNECT" = "1" ] && vpn_intended_on; then
+    if [ "${PLUGIN_MODE:-0}" = 1 ]; then
+        auto_hint="Status checks are passive"
+    elif [ "$AUTORECONNECT" = "1" ] && vpn_intended_on; then
         auto_hint="Will auto-reconnect after ${AUTORECONNECT_STALE_THRESHOLD} consecutive stale checks (sooner after sleep)"
     elif [ "$AUTORECONNECT" = "1" ]; then
         auto_hint="Automatic reconnect awaits explicit connection intent"
@@ -526,22 +542,24 @@ status() {
     if [ -f "$PORTAL_STATE" ]; then
         reset_stale_count
         tooltip="VPN: Captive portal login isolated\\nNormal host traffic remains blocked by leak protection\\nThe ephemeral portal browser will close automatically after login"
-        echo "{\"text\": \"󰖂\", \"class\": \"portal\", \"tooltip\": \"${tooltip}\"}"
+        emit_status portal "$tooltip"
         return 0
     fi
     iface="$(active_interface 2>/dev/null || true)"
-    # Always refresh the poll timestamp; a large gap means we were asleep/frozen
-    # and should reconnect now rather than waiting out the consecutive counter.
-    gap="$(poll_gap_detected)"
+    # A passive tray reader must not change another poller’s recovery timing.
+    gap=0
+    if [ "$AUTORECONNECT" = "1" ]; then
+        gap="$(poll_gap_detected)"
+    fi
 
     if [ -n "$iface" ]; then
         if vpn_online "$iface"; then
             reset_stale_count
             tooltip="VPN: Online (${iface})\\nConnectivity check passed through WireGuard\\n${connected_hint}"
-            echo "{\"text\": \"󰖂\", \"class\": \"connected\", \"tooltip\": \"${tooltip}\"}"
+            emit_status connected "$tooltip"
         else
             tooltip="VPN: Enabled but offline (${iface})\\n$(failure_message)\\n${guard_hint}\\n${auto_hint}\\n${recovery_hint}"
-            echo "{\"text\": \"󰖂\", \"class\": \"stale\", \"tooltip\": \"${tooltip}\"}"
+            emit_status stale "$tooltip"
             # Do not bounce wg0 on one missed curl; require consecutive stale
             # polls so transient packet loss/DNS/check-server slowness doesn't
             # cause repeated full reconnects. A large poll gap (suspend/freeze)
@@ -554,7 +572,7 @@ status() {
     else
         if vpn_intended_on; then
             tooltip="VPN: Intended on but interface is missing\\n$(failure_message)\\n${guard_hint}\\n${auto_hint}\\n${recovery_hint}"
-            echo "{\"text\": \"󰖂\", \"class\": \"stale\", \"tooltip\": \"${tooltip}\"}"
+            emit_status stale "$tooltip"
             if [ "$AUTORECONNECT" = "1" ] && { [ "$gap" = "1" ] || record_stale_check; }; then
                 nohup "$0" auto-reconnect >/dev/null 2>&1 &
             fi
@@ -564,12 +582,47 @@ status() {
             if kill_switch_intended_on; then
                 tooltip+="; kill switch is armed"
             fi
-            printf '{"text": "󰖂", "class": "disconnected", "tooltip": "%s\\n%s"}\n' "$tooltip" "$disconnected_hint"
+            emit_status disconnected "${tooltip}\\n${disconnected_hint}"
         fi
     fi
 }
 
+# Local counters only. Opening the popup must not generate more network
+# probes or require permission to read WireGuard peers and keys.
+plugin_stats() {
+    local net_dir="${WIREGUARD_NET_DIR:-/sys/class/net}/$INTERFACE"
+    local guard=false rx='' tx='' created=''
+    kill_switch_intended_on && guard=true
+    if [[ "$INTERFACE" =~ ^[a-zA-Z0-9_=+.-]{1,15}$ && "$INTERFACE" != . && "$INTERFACE" != .. && -d "$net_dir" ]]; then
+        # sysfs has no birth time. Directory mtime approximates interface
+        # creation, independent of handshake time or verified connectivity.
+        created="$(stat -Lc %Y -- "$net_dir" 2>/dev/null || true)"
+        { read -r rx <"$net_dir/statistics/rx_bytes" || rx=''; } 2>/dev/null
+        { read -r tx <"$net_dir/statistics/tx_bytes" || tx=''; } 2>/dev/null
+    fi
+    jq -cn --arg state "${1:-}" --arg tooltip "${2:-}" --arg interface "$INTERFACE" --argjson guard "$guard" \
+        --arg rx "$rx" --arg tx "$tx" --arg created "$created" '
+        def counter: if test("^[0-9]+$") then tonumber else null end;
+        ($created | counter) as $start |
+        {interface: $interface, guard: $guard,
+         rxBytes: ($rx | counter), txBytes: ($tx | counter),
+         uptimeSeconds: (if $start and $start > 0 and $start <= now
+                         then (now - $start | floor) else null end)}
+        + (if $state == "" then {} else
+             {text: "󰖂", class: $state, tooltip: ($tooltip | split("\\n") | join("\n"))}
+           end)'
+}
+
 case "${1:-}" in
+    plugin)
+        PLUGIN_MODE=1
+        AUTORECONNECT=0
+        WIREGUARD_CLICK_MENU=1
+        status
+        ;;
+    stats)
+        plugin_stats
+        ;;
     menu)
         settings_menu
         ;;

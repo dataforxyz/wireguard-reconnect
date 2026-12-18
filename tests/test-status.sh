@@ -84,6 +84,15 @@ grep -Fxq "$TMP/bin/helper down wg1" "$STATUS_CALL_LOG"
 # reconnecting. Every advertised choice maps to a direct installed command.
 touch "$WIREGUARD_INTENT_STATE"
 : >"$STATUS_CALL_LOG"
+# A passive plugin poll must not affect another reader's reconnect debounce.
+printf '123\n' >"$TMP/run/wireguard-status-poll.stamp"
+passive="$(WIREGUARD_AUTORECONNECT=0 WIREGUARD_CLICK_MENU=1 "$REPO_DIR/wireguard-status")"
+python3 -c 'import json, sys
+status = json.load(sys.stdin)
+assert status["class"] == "stale"
+assert "Middle-click to open WireGuard controls" in status["tooltip"]' <<<"$passive"
+test "$(cat "$TMP/run/wireguard-status-poll.stamp")" = 123
+test ! -s "$STATUS_CALL_LOG"
 STATUS_MENU_SELECTION='Restart WireGuard' "$REPO_DIR/wireguard-status" toggle
 grep -Fxq "$TMP/bin/helper reconnect wg0" "$STATUS_CALL_LOG"
 grep -Fxq 'Restart WireGuard' "$STATUS_MENU_LOG"
@@ -117,9 +126,11 @@ test ! -s "$STATUS_CALL_LOG"
 rm -f "$WIREGUARD_PORTAL_STATE"
 touch "$WIREGUARD_KILLSWITCH_STATE"
 : >"$STATUS_CALL_LOG"
+printf "2\n" >"$TMP/run/wireguard-status-stale.count"
 guarded_status="$(WIREGUARD_AUTORECONNECT=0 "$REPO_DIR/wireguard-status")"
 grep -Fq '"class": "disconnected"' <<<"$guarded_status"
 grep -Fq 'kill switch is armed' <<<"$guarded_status"
+test "$(cat "$TMP/run/wireguard-status-stale.count")" = 2
 test ! -s "$STATUS_CALL_LOG"
 
 # A portal page served with HTTP 200 must not turn the indicator green.
@@ -184,4 +195,31 @@ if grep -Eq 'Left-click|Right-click|left-click|right-click' "$REPO_DIR/wireguard
   exit 1
 fi
 grep -q 'Middle-click' "$REPO_DIR/wireguard-status"
+# The plugin exposes only local counters for the configured tunnel. The
+# stats-only command must not run either a connectivity check or a VPN action.
+export WIREGUARD_NET_DIR="$TMP/net" WIREGUARD_INTERFACE=office
+mkdir -p "$TMP/net/office/statistics"
+printf '12345678901\n' >"$TMP/net/office/statistics/rx_bytes"
+printf '4321\n' >"$TMP/net/office/statistics/tx_bytes"
+touch -d '5 minutes ago' "$TMP/net/office"
+: >"$STATUS_CALL_LOG"
+cat >"$TMP/bin/ip" <<'EOF'
+#!/bin/bash
+echo ip >> "$STATUS_CALL_LOG"
+exit 1
+EOF
+cat >"$TMP/bin/wg" <<'EOF'
+#!/bin/bash
+echo unrelated
+EOF
+"$REPO_DIR/wireguard-status" stats | jq -e '
+  .interface == "office" and .guard and .rxBytes == 12345678901 and
+  .txBytes == 4321 and .uptimeSeconds >= 299 and (has("class") | not)' >/dev/null
+test ! -s "$STATUS_CALL_LOG"
+rm -r "$TMP/net/office"
+"$REPO_DIR/wireguard-status" plugin | jq -e '
+  .class == "disconnected" and .interface == "office" and .guard and
+  .rxBytes == null and .txBytes == null and .uptimeSeconds == null and
+  (.tooltip | contains("Middle-click to open WireGuard controls"))' >/dev/null
+test "$(cat "$STATUS_CALL_LOG")" = ip
 printf 'status recovery menu, disconnect, portal isolation, and safe-click tests: OK\n'

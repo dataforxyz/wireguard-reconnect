@@ -1,8 +1,7 @@
 # wireguard-reconnect
 
 WireGuard controls and optional recovery automation for a systemd Linux laptop,
-with Omarchy Quattro/native-menu and optional Waybar integration, an opt-out full-tunnel kill
-switch, opt-out reconnect/boot/portal automation, and opt-in Tailscale repair.
+with a native Omarchy Quattro plugin, optional Waybar integration, a full-tunnel kill switch, and opt-in Tailscale repair.
 
 Current release: **v1.3.0-beta.1**
 
@@ -12,6 +11,32 @@ Current release: **v1.3.0-beta.1**
 > machine.
 
 Licensed under **GPL-3.0-or-later**.
+
+## Omarchy plugin
+
+![WireGuard tray states and status popup with sample traffic](preview.png)
+
+Install and enable the native tray widget on Omarchy Quattro:
+
+```bash
+omarchy plugin add https://github.com/dataforxyz/wireguard-reconnect.git --enable
+```
+
+Left-click for tunnel status, the kill-switch marker, live traffic, and estimated
+interface age. Middle-click for controls. Adding the widget leaves your VPN,
+firewall, and services unchanged. Status polling is passive.
+
+If the system backend is missing, choose **Set up** in the panel or middle-click
+the icon. The setup prompt explains the system-wide changes before asking to
+continue. It requires `gum` for the confirmation and `sudo` for installation.
+The default installer enables the kill switch, reconnect and boot
+services, captive-portal support, and connects the selected tunnel during setup.
+Review [Install](#install) and the [installer guide](docs/installer.md) before
+confirming. Existing saved installer settings are retained during upgrades.
+
+See the [Omarchy desktop guide](docs/omarchy-quattro.md#native-omarchy-plugin)
+for upgrades, removal, and migration from the old `custom.wireguard` widget.
+Plugin updates and removal leave the system services in place.
 
 ## Behavior
 
@@ -55,26 +80,11 @@ connection are independently selectable; see [Install](#install).
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Apps[Normal host applications] --> Guard[Host nftables kill switch]
-    Guard --> WG[wg0 full tunnel]
-    WG --> Internet[Internet]
-
-    Monitor[Network monitor] --> Reconnect[Protected reconnect helper]
-    Reconnect --> Guard
-
-    Portal[Ephemeral Chromium] --> NS[Temporary wgportal namespace]
-    NS --> Veth[veth pair]
-    Veth --> PortalRules[DNS/web-only nftables forwarding]
-    PortalRules --> WiFi[wlan0 captive network]
-
-    Guard -. blocks direct public host traffic .-> WiFi
-```
-
-The portal browser receives a separate network stack, routes, and interfaces,
-but not a separate filesystem or kernel. Namespace cleanup is verified before
-normal VPN actions resume.
+Host traffic uses the WireGuard tunnel under an nftables kill switch. Recovery
+uses a fixed privileged helper, and captive-portal login uses a temporary
+network namespace with DNS/web-only forwarding. The namespace is cleaned up and
+WireGuard traffic verified before normal recovery completes. See the
+[captive-portal guide](docs/captive-portals.md).
 
 ## Tested support matrix
 
@@ -84,7 +94,7 @@ normal VPN actions resume.
 | Firewall | nftables | iptables-only systems are not supported |
 | WireGuard | `wg-quick`, full-tunnel `wg0` | Interface may be overridden |
 | Wi-Fi/network stack | IPv4 underlay; legacy iwd/networkd and a migrated NetworkManager workstation | Quattro ordering notes and remaining acceptance limits: [desktop guide](docs/omarchy-quattro.md). IPv6-only underlays are untested |
-| Desktop | Wayland; Quattro native picker or Zenity | Optional JSON status integration works with Quattro custom widgets or Waybar. Installer does not create a Quattro widget |
+| Desktop | Wayland; Quattro native picker or Zenity | Native Omarchy bar widget or optional Waybar JSON integration |
 | Browser | Chromium, Brave, or Google Chrome | Required only when captive-portal support is enabled; Firefox is not currently supported by portal isolation |
 | Distribution | Arch Linux / Omarchy | Other systemd distributions require dependency/path validation |
 | Tailscale | Optional, explicit opt-in | Existing rules are preserved; a tracked rule is added only when required |
@@ -199,23 +209,15 @@ make uninstall
 Uninstall refuses to proceed while portal cleanup is active or if it cannot
 safely remove the fail-closed guard.
 
-Bind only middle-click to `wireguard-status toggle`: green disconnects,
-disconnected connects, and yellow opens restart, portal-check, and intentional-
-disconnect choices. Leave left- and right-click unbound to prevent accidental use:
-
 ## Make commands
 
 Run `make` or `make help` in this repository to list the available controls.
-The common commands mirror the status icon and provide an explicit recovery
-path:
-
-For Quattro widget and legacy Waybar examples, see the
-[desktop integration guide](docs/omarchy-quattro.md#status-icon).
+The following commands also work without a desktop widget.
 
 
 ```bash
 make status       # show the icon's current state
-make toggle       # same context-sensitive action as middle-clicking the icon
+make toggle       # context-sensitive action for legacy Waybar
 make disconnect   # explicit intentional disconnect
 make connect      # explicitly connect wg0
 make reconnect    # explicitly bounce and reconnect wg0

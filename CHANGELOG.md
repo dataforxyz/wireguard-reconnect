@@ -7,6 +7,8 @@ All notable public changes are documented here. The project follows
 
 ### Added
 
+- Added a native Omarchy tray plugin with passive VPN status, a live status
+  panel, middle-click controls, and confirmed backend setup.
 - Added a yellow/stale Waybar recovery menu with restart, isolated portal-check,
   and intentional-disconnect actions.
 - Added transient, cleanup-verified UFW forwarding exceptions for the isolated

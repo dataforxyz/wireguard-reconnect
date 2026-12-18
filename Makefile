@@ -146,6 +146,7 @@ support-info:
 	@$(STATUS_SCRIPT)
 
 test:
+	@./tests/test-plugin.sh
 	@./tests/test-killswitch.sh
 	@./tests/test-autostart.sh
 	@./tests/test-monitor-intent.sh
