@@ -8,6 +8,7 @@ policy-rule repair. It never starts or reconfigures Tailscale.
 After updating the installed helper, run these commands from the repository:
 
 ```bash
+make tailscale-auto
 make tailscale-on
 make tailscale-status
 make tailscale-off
@@ -26,6 +27,24 @@ The setting uses the default route installed by a standard full-tunnel
 address family. If one family has no WireGuard route, marked traffic for that
 family is blocked while the override is active. Check the route with the marked
 `ip route get` commands below.
+
+## Automatic routing
+
+Choose **Automatically manage Tailscale routing** from the middle-click menu
+or run `make tailscale-auto`. Auto requires `jq` and the Tailscale CLI.
+It checks routing when selected, when WireGuard connects, and when the
+running monitor detects a change of uplink. Manual On or Off cancels Auto.
+
+Auto temporarily restores normal routing and pings up to two online peers
+by Tailscale IPv4 address, preferring active peers. A relay response counts.
+After two failed rounds it tries the same peers through WireGuard. It keeps
+the override only if a peer responds. With no online peers or no response
+on either path, it uses normal routing. This check can take about 20 seconds
+and briefly interrupt Tailscale connections. Use On if Tailscale transport
+must always use the connected WireGuard tunnel.
+
+`make tailscale-status` shows the mode and whether Auto has applied the override.
+See `journalctl -t wireguard-reconnect` for the reason.
 
 ## Bypass scope
 

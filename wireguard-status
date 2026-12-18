@@ -235,8 +235,10 @@ settings_menu() {
 
     routing="$(timeout -k 1s 1s pkexec "$RECONNECT_HELPER" tailscale-status "$INTERFACE" 2>/dev/null)"
     case "$routing" in
-        'Tailscale via WireGuard: on') options+=('Turn off Tailscale via WireGuard') ;;
-        'Tailscale via WireGuard: off') options+=('Turn on Tailscale via WireGuard') ;;
+        'Tailscale via WireGuard: on') options+=('Turn off Tailscale via WireGuard' 'Automatically manage Tailscale routing') ;;
+        'Tailscale via WireGuard: off') options+=('Turn on Tailscale via WireGuard' 'Automatically manage Tailscale routing') ;;
+        'Tailscale via WireGuard: auto (active: on)') options+=('Automatic mode is active: using WireGuard' 'Turn on Tailscale via WireGuard' 'Turn off Tailscale via WireGuard' 'Automatically manage Tailscale routing') ;;
+        'Tailscale via WireGuard: auto (active: off)') options+=('Automatic mode is active: normal routing' 'Turn on Tailscale via WireGuard' 'Turn off Tailscale via WireGuard' 'Automatically manage Tailscale routing') ;;
         *) options+=('Tailscale via WireGuard unavailable') ;;
     esac
 
@@ -253,6 +255,8 @@ apply_menu_selection() {
         'Reconnect WireGuard') reconnect ;;
         'Disconnect and disable leak protection') disconnect ;;
         'Check captive portal') portal ;;
+        'Automatic mode is active: using WireGuard'|'Automatic mode is active: normal routing') return 0 ;;
+        'Automatically manage Tailscale routing') action=tailscale-auto ;;
         'Turn on Tailscale via WireGuard') action=tailscale-on ;;
         'Turn off Tailscale via WireGuard') action=tailscale-off ;;
         'Tailscale via WireGuard unavailable')
@@ -268,6 +272,7 @@ apply_menu_selection() {
     fi
     case "$action" in
         up) notify "VPN" "WireGuard connected: $INTERFACE" ;;
+        tailscale-auto) notify "VPN" "Tailscale routing is automatic" ;;
         tailscale-on) notify "VPN" "Tailscale via WireGuard is on" ;;
         tailscale-off) notify "VPN" "Tailscale via WireGuard is off" ;;
     esac

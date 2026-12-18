@@ -166,6 +166,16 @@ STATUS_TAILSCALE_ROUTE=on STATUS_MENU_SELECTION='Turn off Tailscale via WireGuar
 grep -Fxq "$TMP/bin/helper tailscale-off wg0" "$STATUS_CALL_LOG"
 
 : >"$STATUS_CALL_LOG"
+STATUS_MENU_SELECTION='Automatically manage Tailscale routing' run_menu
+grep -Fxq "$TMP/bin/helper tailscale-auto wg0" "$STATUS_CALL_LOG"
+grep -Fxq 'Automatically manage Tailscale routing' "$STATUS_MENU_LOG"
+
+: >"$STATUS_CALL_LOG"
+STATUS_TAILSCALE_ROUTE="auto (active: on)" STATUS_MENU_SELECTION='Turn on Tailscale via WireGuard' run_menu
+grep -Fxq "$TMP/bin/helper tailscale-on wg0" "$STATUS_CALL_LOG"
+grep -Fxq 'Automatic mode is active: using WireGuard' "$STATUS_MENU_LOG"
+
+: >"$STATUS_CALL_LOG"
 STATUS_MENU_EXIT=1 run_menu
 test "$(cat "$STATUS_CALL_LOG")" = "$TMP/bin/helper tailscale-status wg0"
 
