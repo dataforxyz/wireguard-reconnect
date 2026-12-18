@@ -28,6 +28,13 @@ if [ -f "$SUPPRESS_STATE" ]; then
     exit 0
 fi
 
+# Keep intent unset until the first sync so the monitor cannot race startup.
+if [ "${WIREGUARD_WAIT_FOR_CLOCK_SYNC:-0}" = 1 ] &&
+   [ ! -e "${WIREGUARD_CLOCK_SYNC_FILE:-/run/systemd/timesync/synchronized}" ]; then
+    log "Waiting for systemd-timesyncd before enabling $IFACE; systemd will retry"
+    exit 1
+fi
+
 install -d -m 0755 "$(dirname "$INTENT_STATE")"
 printf '%s\n' "$IFACE" >"$INTENT_STATE"
 chmod 0644 "$INTENT_STATE" 2>/dev/null || true

@@ -148,10 +148,13 @@ recorded value on later upgrades:
 | `ENABLE_KILLSWITCH` | `1` |
 | `ENABLE_AUTOMATIC_RECONNECT` | `1` |
 | `ENABLE_AUTOSTART` | `1` |
+| `WAIT_FOR_CLOCK_SYNC` | `0` |
 | `ENABLE_CAPTIVE_PORTAL` | `1` |
 | `ENABLE_AUTO_PORTAL` | `1` |
 | `CONNECT_ON_INSTALL` | `1` |
 | `ENABLE_TAILSCALE_INTEGRATION` | `0` |
+
+See [clock synchronization](docs/installer.md#clock-synchronization) before enabling `WAIT_FOR_CLOCK_SYNC`.
 
 For example, install controls only and leave WireGuard entirely manual:
 

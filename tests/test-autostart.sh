@@ -43,10 +43,20 @@ export WIREGUARD_RECONNECT_HELPER="$TMP/bin/helper"
 export WIREGUARD_STARTUP_WAIT=0
 export AUTOSTART_CALL_LOG="$TMP/run/calls"
 
+export WIREGUARD_CLOCK_SYNC_FILE="$TMP/run/synchronized"
+if WIREGUARD_WAIT_FOR_CLOCK_SYNC=1 "$REPO_DIR/wireguard-autostart"; then
+  exit 1
+fi
+test ! -e "$WIREGUARD_INTENT_STATE"
+test ! -e "$AUTOSTART_CALL_LOG"
+
+# Default installations still start without a sync marker.
 AUTOSTART_IFACE_PRESENT=1 "$REPO_DIR/wireguard-autostart"
 test -s "$TMP/run/intent"
 test ! -e "$AUTOSTART_CALL_LOG"
 
+export WIREGUARD_WAIT_FOR_CLOCK_SYNC=1
+touch "$WIREGUARD_CLOCK_SYNC_FILE"
 AUTOSTART_IFACE_PRESENT=0 "$REPO_DIR/wireguard-autostart"
 grep -Fxq 'auto-up wg0' "$AUTOSTART_CALL_LOG"
 
@@ -60,7 +70,7 @@ set -e
 AUTOSTART_UNDERLAY=0 WIREGUARD_AUTOSTART_RETRY=0 "$REPO_DIR/wireguard-autostart"
 
 # An intentional same-boot disconnect cancels pending systemd retries.
-rm -f "$WIREGUARD_INTENT_STATE"
+rm -f "$WIREGUARD_INTENT_STATE" "$WIREGUARD_CLOCK_SYNC_FILE"
 : >"$WIREGUARD_AUTOSTART_SUPPRESS_STATE"
 : >"$AUTOSTART_CALL_LOG"
 AUTOSTART_UNDERLAY=1 WIREGUARD_AUTOSTART_RETRY=1 "$REPO_DIR/wireguard-autostart"
