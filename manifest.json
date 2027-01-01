@@ -6,8 +6,10 @@
   "author": "dataforxyz",
   "homepage": "https://github.com/dataforxyz/wireguard-reconnect",
   "license": "GPL-3.0-or-later",
-  "description": "Monitor WireGuard traffic and control protected reconnects from your Omarchy bar.",
-  "kinds": ["bar-widget"],
+  "description": "Monitor WireGuard VPN traffic, handle captive portals, and control fail-closed reconnects from your Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
   "entryPoints": {
     "barWidget": "plugin/BarWidget.qml"
   },
@@ -15,5 +17,15 @@
     "displayName": "WireGuard Reconnect",
     "defaultSection": "tray",
     "allowMultiple": false
-  }
+  },
+  "aliases": [
+    "wireguard",
+    "vpn",
+    "kill switch",
+    "captive portal",
+    "wg",
+    "vpn reconnect",
+    "tunnel",
+    "network"
+  ]
 }
