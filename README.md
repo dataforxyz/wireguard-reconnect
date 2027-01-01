@@ -1,4 +1,4 @@
-# wireguard-reconnect
+# WireGuard Reconnect
 
 WireGuard controls and optional recovery automation for a systemd Linux laptop,
 with a native Omarchy Quattro plugin, optional Waybar integration, a full-tunnel kill switch, and opt-in Tailscale repair.
